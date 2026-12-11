@@ -1,32 +1,54 @@
-name: tests
+name: Clinicos CI
 
-on:
-  pull_request:
-    branches: [main]
+'on':
   push:
-    branches: [main, "phase1/**"]
+    branches:
+      - main
+      - 'phase1/**'
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: clinicos-ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   pytest:
+    name: Python 3.11 test suite
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     env:
       DATABASE_URL: sqlite:///:memory:
       BOT_TOKEN: test-token
-      PDF_REPORT_ENABLED: "false"
-      OWNER_TELEGRAM_ID: "0"
+      PDF_REPORT_ENABLED: 'false'
+      OWNER_TELEGRAM_ID: '0'
     steps:
-      - name: Checkout
+      - name: Checkout source
         uses: actions/checkout@v4
 
-      - name: Set up Python
+      - name: Set up Python 3.11
         uses: actions/setup-python@v5
         with:
-          python-version: "3.10"
+          python-version: '3.11'
           cache: pip
+          cache-dependency-path: requirements.txt
 
-      - name: Install dependencies
-        run: python -m pip install --upgrade pip && pip install -r requirements.txt
+      - name: Upgrade pip
+        run: python -m pip install --upgrade pip
 
-      - name: Run tests
+      - name: Install project dependencies
+        run: python -m pip install -r requirements.txt
+
+      - name: Verify workflow context
+        run: |
+          python --version
+          python -m pip --version
+          python -m pip check
+
+      - name: Run test suite
         run: python -m pytest -q
