@@ -604,3 +604,23 @@ def test_notification_scheduler_skips_and_closes_coroutine_without_event_loop():
     with patch("appointment_engine.asyncio.get_running_loop", side_effect=RuntimeError):
         assert _schedule_background_notification(coro, "test operation") is False
     assert coro.cr_frame is None
+
+def test_notification_scheduler_consumes_background_exception(caplog):
+    import asyncio
+    import logging
+    from appointment_engine import _schedule_background_notification
+
+    async def failing_notification():
+        raise RuntimeError("simulated Telegram failure")
+
+    async def run():
+        assert _schedule_background_notification(
+            failing_notification(), "test notification"
+        ) is True
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+
+    with caplog.at_level(logging.ERROR, logger="appointment_engine"):
+        asyncio.run(run())
+
+    assert "Background notification failed for test notification" in caplog.text
