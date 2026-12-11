@@ -624,3 +624,98 @@ def test_notification_scheduler_consumes_background_exception(caplog):
         asyncio.run(run())
 
     assert "Background notification failed for test notification" in caplog.text
+
+def test_appointment_request_rejects_patient_from_another_clinic():
+    from datetime import datetime, timedelta
+    from appointment_engine import create_appointment_request
+    from models import Lead, Patient
+
+    lead = MagicMock(id=30, clinic_id=7, patient_id=40)
+    lead_query = MagicMock()
+    lead_query.filter_by.return_value.first.return_value = lead
+    patient_query = MagicMock()
+    patient_query.filter.return_value.first.return_value = None
+    db = MagicMock()
+    db.query.side_effect = lambda model: {
+        Lead: lead_query,
+        Patient: patient_query,
+    }[model]
+
+    with patch("appointment_engine._is_future_date", return_value=True), \
+         patch("appointment_engine.SessionLocal", return_value=db):
+        result = create_appointment_request(
+            30, datetime.utcnow() + timedelta(days=2)
+        )
+
+    assert result is None
+    db.add.assert_not_called()
+    db.commit.assert_not_called()
+
+
+def test_appointment_request_returns_existing_pending_request_idempotently():
+    from datetime import datetime, timedelta
+    from appointment_engine import create_appointment_request
+    from models import AppointmentRequest, Lead, Patient
+
+    lead = MagicMock(id=30, clinic_id=7, patient_id=40)
+    patient = MagicMock(id=40, clinic_id=7)
+    existing = MagicMock(id=91)
+    lead_query = MagicMock()
+    lead_query.filter_by.return_value.first.return_value = lead
+    patient_query = MagicMock()
+    patient_query.filter.return_value.first.return_value = patient
+    request_query = MagicMock()
+    request_query.filter.return_value.first.return_value = existing
+    db = MagicMock()
+    db.query.side_effect = lambda model: {
+        Lead: lead_query,
+        Patient: patient_query,
+        AppointmentRequest: request_query,
+    }[model]
+
+    with patch("appointment_engine._is_future_date", return_value=True), \
+         patch("appointment_engine.SessionLocal", return_value=db):
+        result = create_appointment_request(
+            30, datetime.utcnow() + timedelta(days=2)
+        )
+
+    assert result == 91
+    db.add.assert_not_called()
+    db.commit.assert_not_called()
+
+
+def test_appointment_request_persists_before_best_effort_notification():
+    from datetime import datetime, timedelta
+    from appointment_engine import create_appointment_request
+    from models import AppointmentRequest, Lead, Patient
+
+    lead = MagicMock(id=30, clinic_id=7, patient_id=40, pipeline_stage="new")
+    patient = MagicMock(id=40, clinic_id=7)
+    lead_query = MagicMock()
+    lead_query.filter_by.return_value.first.return_value = lead
+    patient_query = MagicMock()
+    patient_query.filter.return_value.first.return_value = patient
+    request_query = MagicMock()
+    request_query.filter.return_value.first.return_value = None
+    db = MagicMock()
+    db.query.side_effect = lambda model: {
+        Lead: lead_query,
+        Patient: patient_query,
+        AppointmentRequest: request_query,
+    }[model]
+
+    def assign_request_id(instance):
+        if isinstance(instance, AppointmentRequest):
+            instance.id = 92
+
+    db.add.side_effect = assign_request_id
+    with patch("appointment_engine._is_future_date", return_value=True), \
+         patch("appointment_engine.SessionLocal", return_value=db):
+        result = create_appointment_request(
+            30, datetime.utcnow() + timedelta(days=2), notes="integration test"
+        )
+
+    assert result == 92
+    assert lead.pipeline_stage == "consultation"
+    db.commit.assert_called_once()
+    assert db.add.call_count == 2
