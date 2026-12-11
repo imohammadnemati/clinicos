@@ -48,6 +48,6 @@ def test_initial_migration_preserves_existing_legacy_data(tmp_path):
                 text("SELECT name FROM clinics WHERE subdomain = 'legacy-clinic'")
             ).scalar_one()
             assert row == "Legacy Clinic"
-            assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == "20261211_0001"
+            assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == "20261211_0002"
     finally:
         engine.dispose()
