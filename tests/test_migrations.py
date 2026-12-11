@@ -52,7 +52,7 @@ def test_initial_migration_preserves_existing_legacy_data(tmp_path):
                 text("SELECT name FROM clinics WHERE subdomain = 'legacy-clinic'")
             ).scalar_one()
             assert row == "Legacy Clinic"
-            assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == "20261211_0003"
+            assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == "20261211_0004"
     finally:
         engine.dispose()
 
@@ -88,6 +88,6 @@ def test_faq_migration_upgrades_legacy_knowledge_table(tmp_path):
                 "SELECT status, source_count, language FROM knowledge_items WHERE id = 1"
             )).one()
             assert tuple(row) == ("approved", 1, "fa")
-            assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == "20261211_0003"
+            assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == "20261211_0004"
     finally:
         engine.dispose()
