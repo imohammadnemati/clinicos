@@ -1,6 +1,6 @@
 # ============================================================
 # Clinicos – Dockerfile برای استقرار در Railway
-# FreeLLMAPI + Facial Analysis (MediaPipe, OpenCV, ReportLab)
+# Google Gemini + Facial Analysis (MediaPipe, OpenCV, ReportLab)
 # بدون Local LLM، بدون STT، بدون Vosk، بدون Whisper
 # ============================================================
 
