@@ -162,9 +162,15 @@ async def recover_lost_leads():
                 logger.warning(f"No telegram alias for lead {lead.id}")
                 continue
 
-            # Get patient preferred language
-            patient = db.query(Patient).filter_by(id=lead.patient_id).first()
-            lang = patient.preferred_language if patient else 'fa'
+            # Never message an alias unless its patient belongs to this lead's clinic.
+            patient = db.query(Patient).filter(
+                Patient.id == lead.patient_id,
+                Patient.clinic_id == lead.clinic_id,
+            ).first()
+            if not patient:
+                logger.error("Skipping recovery for lead %s: patient tenant mismatch.", lead.id)
+                continue
+            lang = patient.preferred_language or 'fa'
 
             # Select template based on objection category
             objection = lead.objection_category or 'general'
@@ -210,6 +216,13 @@ async def recover_specific_lead(lead_id: int, custom_message: Optional[str] = No
             logger.error(f"Lead {lead_id} not found")
             return False
 
+        patient = db.query(Patient).filter(
+            Patient.id == lead.patient_id,
+            Patient.clinic_id == lead.clinic_id,
+        ).first()
+        if not patient:
+            logger.error("Recovery refused for lead %s: patient tenant mismatch.", lead_id)
+            return False
         alias = db.query(PatientAlias).filter_by(patient_id=lead.patient_id, platform='telegram').first()
         if not alias or not alias.external_user_id:
             logger.error(f"No telegram alias for lead {lead_id}")
@@ -219,8 +232,7 @@ async def recover_specific_lead(lead_id: int, custom_message: Optional[str] = No
             message = custom_message
         else:
             objection = lead.objection_category or 'general'
-            patient = db.query(Patient).filter_by(id=lead.patient_id).first()
-            lang = patient.preferred_language if patient else 'fa'
+            lang = patient.preferred_language or 'fa'
             message = get_recovery_message_template(objection, lead.service, lang)
 
         success = await send_telegram_message(int(alias.external_user_id), message)
