@@ -28,7 +28,7 @@ from models import (
     AppointmentRequest, PipelineHistory, EscalationLog, RawMessage
 )
 from patient_agent import process_patient_message, shutdown_llm_provider
-from appointment_engine import create_appointment_request, confirm_appointment
+from appointment_engine import create_appointment_request, confirm_appointment, cancel_appointment
 from kpi_engine import get_kpi_summary
 from scheduler import start_scheduler
 from i18n import get_text
@@ -935,6 +935,62 @@ async def confirm_appointment_command(update: Update, context: ContextTypes.DEFA
         )
 
 
+async def cancel_appointment_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Allow verified clinic staff to cancel a scheduled appointment."""
+    user_id = update.effective_user.id
+    message = update.effective_message
+    role = get_user_role(user_id)
+    if role not in ("owner", "doctor", "secretary"):
+        await message.reply_text("Only authorized clinic staff can cancel appointments.")
+        return
+
+    clinic_id = get_user_clinic_id(user_id)
+    if clinic_id is None:
+        await message.reply_text("Clinic context could not be verified.")
+        return
+
+    args = context.args or []
+    if not args:
+        await message.reply_text(
+            "Invalid request. Use: /cancel_appt APPOINTMENT_ID [reason]"
+        )
+        return
+    try:
+        appointment_id = int(args[0])
+        if appointment_id <= 0:
+            raise ValueError
+    except (TypeError, ValueError):
+        await message.reply_text("Appointment ID must be a positive number.")
+        return
+
+    db = SessionLocal()
+    try:
+        staff = db.query(Staff).filter(
+            Staff.telegram_id == user_id,
+            Staff.clinic_id == clinic_id,
+            Staff.role.in_(("owner", "doctor", "secretary")),
+        ).first()
+        if not staff:
+            await message.reply_text("Your clinic staff identity could not be verified.")
+            return
+        staff_id = staff.id
+    finally:
+        db.close()
+
+    reason = " ".join(args[1:]).strip() or None
+    if cancel_appointment(
+        appointment_id,
+        reason=reason,
+        staff_id=staff_id,
+        clinic_id=clinic_id,
+    ):
+        await message.reply_text(f"Appointment #{appointment_id} cancelled successfully.")
+    else:
+        await message.reply_text(
+            "The appointment could not be cancelled. It may be unavailable, already processed, or outside your clinic."
+        )
+
+
 # ========== Error Handler ==========
 async def error_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     logger.error(f"Exception: {context.error}", exc_info=context.error)
@@ -1007,6 +1063,7 @@ def main():
     # Register handlers
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CommandHandler("confirm_appt", confirm_appointment_command))
+    app.add_handler(CommandHandler("cancel_appt", cancel_appointment_command))
     app.add_handler(CallbackQueryHandler(language_callback, pattern='^lang_'))
     app.add_handler(ConversationHandler(
         entry_points=[CallbackQueryHandler(staff_menu_callback, pattern='^staff_add_')],
