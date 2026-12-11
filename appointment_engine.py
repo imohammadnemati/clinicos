@@ -288,8 +288,20 @@ def reschedule_appointment(
             return False
         appt.appointment_date = new_date
         appt.reminder_sent = False
+        # Persist the reschedule independently from best-effort notification delivery.
+        # This service is synchronous and may be called without a running event loop.
+        patient_id = appt.patient_id
+        service = appt.service
         db.commit()
-        asyncio.create_task(_notify_patient_confirmed(appt.patient_id, new_date, appt.service))
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            logger.warning(
+                "Appointment %s rescheduled; notification skipped because no event loop is running.",
+                appointment_id,
+            )
+        else:
+            loop.create_task(_notify_patient_confirmed(patient_id, new_date, service))
         return True
     except Exception as e:
         logger.error("Reschedule appointment error: %s", e)
