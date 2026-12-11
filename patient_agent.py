@@ -275,6 +275,8 @@ async def generate_reply(clinic_id: int, question: str, patient_id: int, lang: s
         knowledge = db.query(KnowledgeItem).filter(
             KnowledgeItem.clinic_id == clinic_id,
             KnowledgeItem.effective_date <= datetime.utcnow(),
+            KnowledgeItem.approved_by.isnot(None),
+            (KnowledgeItem.expires_at.is_(None) | (KnowledgeItem.expires_at > datetime.utcnow())),
         ).order_by(KnowledgeItem.version.desc()).all()
         for k in knowledge:
             if k.question_text and k.question_text in question:
