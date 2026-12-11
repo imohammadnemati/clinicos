@@ -338,6 +338,22 @@ class ClinicWorkingHours(Base):
     active_timeout_minutes = Column(Integer, default=30)
 
 
+class FollowupTask(Base):
+    """Clinic-scoped, auditable patient follow-up queue item."""
+    __tablename__ = 'followup_tasks'
+    id = Column(Integer, primary_key=True)
+    clinic_id = Column(Integer, ForeignKey('clinics.id'), nullable=False, index=True)
+    patient_id = Column(Integer, ForeignKey('patients.id'), nullable=False, index=True)
+    lead_id = Column(Integer, ForeignKey('leads.id'), nullable=True, index=True)
+    due_at = Column(DateTime, nullable=False, index=True)
+    message_text = Column(Text, nullable=False)
+    status = Column(String(20), nullable=False, default='pending', index=True)
+    attempts = Column(Integer, nullable=False, default=0)
+    last_error = Column(Text, nullable=True)
+    sent_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
 class FollowupWindow(Base):
     __tablename__ = 'followup_windows'
     id = Column(Integer, primary_key=True)
