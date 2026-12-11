@@ -528,6 +528,9 @@ async def staff_menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
     query = update.callback_query
     await query.answer()
     data = query.data
+    if get_user_role(user_id) != "owner":
+        await query.edit_message_text("Only clinic owners can manage staff.")
+        return ConversationHandler.END
     user_id = update.effective_user.id
     db = SessionLocal()
     try:
@@ -583,6 +586,11 @@ async def add_staff_id(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def add_staff_confirm(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user_id = update.effective_user.id
+    if get_user_role(user_id) != "owner":
+        context.user_data.pop("new_staff_role", None)
+        context.user_data.pop("new_staff_id", None)
+        await update.message.reply_text("Only clinic owners can manage staff.")
+        return ConversationHandler.END
     db = SessionLocal()
     try:
         lang = get_user_language(user_id) or "fa"
@@ -602,6 +610,9 @@ async def add_staff_confirm(update: Update, context: ContextTypes.DEFAULT_TYPE):
             )
             return ConversationHandler.END
         role = context.user_data['new_staff_role']
+        if role not in ("doctor", "secretary"):
+            await update.message.reply_text("Invalid staff role.")
+            return ConversationHandler.END
         new_id = context.user_data['new_staff_id']
         if db.query(Staff).filter(
             Staff.telegram_id == new_id, Staff.clinic_id == clinic_id
@@ -672,6 +683,9 @@ async def remove_staff_callback(update: Update, context: ContextTypes.DEFAULT_TY
     query = update.callback_query
     await query.answer()
     data = query.data
+    if get_user_role(user_id) != "owner":
+        await query.edit_message_text("Only clinic owners can manage staff.")
+        return
     user_id = update.effective_user.id
     db = SessionLocal()
     try:
