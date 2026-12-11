@@ -112,3 +112,26 @@ async def test_gemini_provider_closes_both_owned_sdk_clients(monkeypatch):
 
     assert created["client"].aio.closed is True
     assert created["client"].closed is True
+
+def test_legacy_provider_names_are_rejected_by_health_scoring():
+    from llm.scoring_engine import ScoringEngine
+
+    engine = ScoringEngine()
+    engine.success("gemini")
+    assert engine.get_score("gemini") == 101
+
+    with pytest.raises(ValueError, match="Gemini only"):
+        engine.get_score("openai")
+
+
+def test_cost_manager_is_gemini_only(monkeypatch):
+    from llm import cost_manager
+    from llm.cost_manager import CostManager
+
+    monkeypatch.setattr(cost_manager, "REDIS_URL", "")
+    manager = CostManager()
+
+    assert manager.get_daily_spend("gemini") == 0.0
+    with pytest.raises(ValueError, match="Gemini only"):
+        manager.record_usage("openrouter", 0.01)
+
