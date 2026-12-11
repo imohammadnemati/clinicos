@@ -527,3 +527,68 @@ def test_reschedule_command_requires_staff_identity():
         asyncio.run(reschedule_appointment_command(update, context))
     reschedule.assert_not_called()
     message.reply_text.assert_awaited_once()
+
+def test_reschedule_commits_success_without_running_event_loop():
+    from datetime import datetime, timedelta
+    from appointment_engine import reschedule_appointment
+    from models import Appointment, Patient, Staff
+
+    new_date = datetime.utcnow() + timedelta(days=3)
+    appt = MagicMock(
+        id=15, clinic_id=7, status="scheduled", patient_id=40,
+        service="botox", appointment_date=datetime.utcnow(), reminder_sent=True,
+    )
+    staff = MagicMock(id=99, clinic_id=7, role="doctor")
+    patient = MagicMock(id=40, clinic_id=7)
+    appt_query = MagicMock()
+    appt_query.filter_by.return_value.with_for_update.return_value.first.return_value = appt
+    duplicate_query = MagicMock()
+    duplicate_query.filter.return_value.first.return_value = None
+    staff_query = MagicMock()
+    staff_query.filter.return_value.first.return_value = staff
+    patient_query = MagicMock()
+    patient_query.filter.return_value.first.return_value = patient
+    db = MagicMock()
+    appointment_queries = iter([appt_query, duplicate_query])
+    db.query.side_effect = lambda model: (
+        next(appointment_queries) if model is Appointment else
+        staff_query if model is Staff else patient_query
+    )
+
+    with patch("appointment_engine.SessionLocal", return_value=db):
+        assert reschedule_appointment(15, new_date, 99, 7) is True
+
+    assert appt.appointment_date == new_date
+    assert appt.reminder_sent is False
+    db.commit.assert_called_once()
+
+
+def test_reschedule_rejects_duplicate_scheduled_appointment():
+    from datetime import datetime, timedelta
+    from appointment_engine import reschedule_appointment
+    from models import Appointment, Patient, Staff
+
+    new_date = datetime.utcnow() + timedelta(days=3)
+    appt = MagicMock(id=15, clinic_id=7, status="scheduled", patient_id=40, service="botox")
+    duplicate = MagicMock(id=16)
+    staff = MagicMock(id=99, clinic_id=7, role="doctor")
+    patient = MagicMock(id=40, clinic_id=7)
+    appt_query = MagicMock()
+    appt_query.filter_by.return_value.with_for_update.return_value.first.return_value = appt
+    duplicate_query = MagicMock()
+    duplicate_query.filter.return_value.first.return_value = duplicate
+    staff_query = MagicMock()
+    staff_query.filter.return_value.first.return_value = staff
+    patient_query = MagicMock()
+    patient_query.filter.return_value.first.return_value = patient
+    db = MagicMock()
+    appointment_queries = iter([appt_query, duplicate_query])
+    db.query.side_effect = lambda model: (
+        next(appointment_queries) if model is Appointment else
+        staff_query if model is Staff else patient_query
+    )
+
+    with patch("appointment_engine.SessionLocal", return_value=db):
+        assert reschedule_appointment(15, new_date, 99, 7) is False
+
+    db.commit.assert_not_called()
