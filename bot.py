@@ -1477,19 +1477,25 @@ async def staff_app_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 # ========== Error Handler ==========
 async def error_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    logger.error(f"Exception: {context.error}", exc_info=context.error)
-    if update and update.effective_message:
-        user_id = update.effective_user.id
-        db = SessionLocal()
+    logger.error("Unhandled Telegram update error: %s", context.error, exc_info=context.error)
+    if not update or not update.effective_message:
+        return
+
+    user = update.effective_user
+    user_id = user.id if user else None
+    lang = "fa"
+    if user_id:
         try:
-            lang = get_user_language(user_id) if user_id else "fa"
-            if not lang:
-                lang = "fa"
-        except:
-            lang = "fa"
-        finally:
-            db.close()
+            lang = get_user_language(user_id) or "fa"
+        except Exception:
+            logger.exception("Could not resolve language for error response")
+
+    try:
         await update.effective_message.reply_text(get_text("error_internal", lang))
+    except Exception:
+        # A failed Telegram API request must not trigger a second unhandled error
+        # while attempting to report the first one to the user.
+        logger.warning("Could not deliver the generic error response to Telegram.", exc_info=True)
 
 # ========== Startup Diagnostics ==========
 def startup_diagnostics():
