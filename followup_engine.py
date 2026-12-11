@@ -1,0 +1,186 @@
+"""Clinic-scoped follow-up queue.
+
+Messages are sent only to Telegram aliases with an explicit, active patient
+consent record. The queue is deliberately separate from clinical advice.
+"""
+from datetime import datetime, timedelta
+import logging
+from typing import Optional
+
+from database import SessionLocal
+from models import FollowupTask, Patient, PatientAlias, DataConsent
+
+logger = logging.getLogger(__name__)
+MAX_MESSAGE_LENGTH = 2000
+
+
+def schedule_followup(
+    clinic_id: int,
+    patient_id: int,
+    due_at: datetime,
+    message_text: str,
+    lead_id: Optional[int] = None,
+) -> Optional[int]:
+    """Persist a follow-up only when patient, clinic and optional lead agree."""
+    if not clinic_id or not patient_id or not isinstance(due_at, datetime):
+        return None
+    message = (message_text or "").strip()
+    if not message or len(message) > MAX_MESSAGE_LENGTH:
+        return None
+    db = SessionLocal()
+    try:
+        patient = db.query(Patient).filter(
+            Patient.id == patient_id,
+            Patient.clinic_id == clinic_id,
+            Patient.status == "active",
+        ).first()
+        if not patient:
+            return None
+        if lead_id is not None:
+            from models import Lead
+            lead = db.query(Lead).filter(
+                Lead.id == lead_id,
+                Lead.patient_id == patient_id,
+                Lead.clinic_id == clinic_id,
+            ).first()
+            if not lead:
+                return None
+        task = FollowupTask(
+            clinic_id=clinic_id,
+            patient_id=patient_id,
+            lead_id=lead_id,
+            due_at=due_at,
+            message_text=message,
+            status="pending",
+            attempts=0,
+            created_at=datetime.utcnow(),
+        )
+        db.add(task)
+        db.commit()
+        return task.id
+    except Exception:
+        db.rollback()
+        logger.exception("Could not schedule follow-up for clinic %s", clinic_id)
+        return None
+    finally:
+        db.close()
+
+
+def cancel_followup(task_id: int, clinic_id: int) -> bool:
+    """Cancel only a pending task belonging to the caller's clinic."""
+    if not task_id or not clinic_id:
+        return False
+    db = SessionLocal()
+    try:
+        task = db.query(FollowupTask).filter(
+            FollowupTask.id == task_id,
+            FollowupTask.clinic_id == clinic_id,
+            FollowupTask.status == "pending",
+        ).with_for_update().first()
+        if not task:
+            return False
+        task.status = "cancelled"
+        db.commit()
+        return True
+    except Exception:
+        db.rollback()
+        logger.exception("Could not cancel follow-up task %s", task_id)
+        return False
+    finally:
+        db.close()
+
+
+async def process_due_followups(now: Optional[datetime] = None, limit: int = 50) -> dict:
+    """Deliver due, consented Telegram follow-ups; skip locked rows across workers."""
+    now = now or datetime.utcnow()
+    limit = max(1, min(int(limit), 200))
+    db = SessionLocal()
+    result = {"sent": 0, "cancelled": 0, "failed": 0, "skipped": 0}
+    try:
+        tasks = db.query(FollowupTask).filter(
+            FollowupTask.status == "pending",
+            FollowupTask.due_at <= now,
+        ).order_by(FollowupTask.due_at, FollowupTask.id).with_for_update(
+            skip_locked=True
+        ).limit(limit).all()
+
+        if not tasks:
+            return result
+
+        # Import lazily so queue management can be used without Telegram runtime.
+        from appointment_engine import send_telegram_message
+
+        for task in tasks:
+            patient = db.query(Patient).filter(
+                Patient.id == task.patient_id,
+                Patient.clinic_id == task.clinic_id,
+                Patient.status == "active",
+            ).first()
+            alias = db.query(PatientAlias).filter(
+                PatientAlias.patient_id == task.patient_id,
+                PatientAlias.platform == "telegram",
+                PatientAlias.external_user_id.isnot(None),
+            ).first() if patient else None
+            consent = db.query(DataConsent).filter(
+                DataConsent.patient_id == task.patient_id,
+                DataConsent.consent_given.is_(True),
+            ).filter(
+                (DataConsent.expires_at.is_(None)) | (DataConsent.expires_at > now)
+            ).order_by(DataConsent.created_at.desc()).first() if patient else None
+
+            if not patient or not alias or not consent:
+                task.status = "cancelled"
+                task.last_error = "Patient, Telegram alias, or active consent unavailable."
+                result["cancelled"] += 1
+                continue
+
+            try:
+                delivered = await send_telegram_message(
+                    int(alias.external_user_id), task.message_text
+                )
+            except (TypeError, ValueError):
+                delivered = False
+
+            task.attempts = (task.attempts or 0) + 1
+            if delivered:
+                task.status = "sent"
+                task.sent_at = now
+                task.last_error = None
+                result["sent"] += 1
+            else:
+                task.status = "failed"
+                task.last_error = "Telegram delivery failed; manual review required."
+                result["failed"] += 1
+
+        db.commit()
+        return result
+    except Exception:
+        db.rollback()
+        logger.exception("Due follow-up processing failed")
+        result["failed"] += 1
+        return result
+    finally:
+        db.close()
+
+
+def list_followups(clinic_id: int, status: Optional[str] = None, limit: int = 100):
+    """List metadata for a clinic's queue; message bodies are intentionally omitted."""
+    if not clinic_id:
+        return []
+    db = SessionLocal()
+    try:
+        query = db.query(FollowupTask).filter(FollowupTask.clinic_id == clinic_id)
+        if status:
+            query = query.filter(FollowupTask.status == status)
+        rows = query.order_by(FollowupTask.due_at).limit(max(1, min(limit, 200))).all()
+        return [{
+            "id": row.id,
+            "patient_id": row.patient_id,
+            "lead_id": row.lead_id,
+            "due_at": row.due_at.isoformat() if row.due_at else None,
+            "status": row.status,
+            "attempts": row.attempts,
+            "sent_at": row.sent_at.isoformat() if row.sent_at else None,
+        } for row in rows]
+    finally:
+        db.close()
