@@ -55,11 +55,11 @@ The active workflow is `.github/workflows/ci.yml`. It runs on pull requests targ
 
 Latest verification for this remediation branch:
 
-- GitHub Actions: [Run #48818522586](https://github.com/imohammadnemati/clinicos/actions/runs/48818522586) — success.
-- CI suite: **55 passed, 10 skipped**. The PostgreSQL-only integration tests are skipped in the SQLite CI job and run against the isolated Railway PostgreSQL database instead.
+- GitHub Actions: [Run #48818942519](https://github.com/imohammadnemati/clinicos/actions/runs/48818942519) — success, using a PostgreSQL 18 service container.
+- CI suite: **65 passed**, 1 non-blocking Python deprecation warning; no tests skipped.
 - Railway staging: **65 passed**, 1 non-blocking Python deprecation warning.
 - PostgreSQL integration tests use a unique temporary schema per test and drop it after each test. Coverage includes appointment lifecycle, tenant isolation, reminder delivery, no-show handling, and concurrent request/confirmation/reschedule/reminder operations.
-- These tests use a fake Telegram sender and mocked Gemini clients. They do not verify live Telegram delivery or live Gemini API credentials.
+- Appointment tests use a fake Telegram sender and mocked Gemini clients. Separate Railway smoke checks verified Telegram Bot API `getMe` and a live Gemini generation request (model `gemini-3.8-flash`, response `OK`); no patient messages were sent.
 
 ## Deployment notes
 
