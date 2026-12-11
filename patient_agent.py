@@ -3,7 +3,7 @@ ClinicOS – Patient Message Agent
 Core business logic: processes incoming patient messages, manages conversation state,
 patient memory, lead scoring, and invokes the LLM router for AI responses.
 
-The configured FreeLLMAPI proxy is used as the LLM provider.
+Google Gemini is the sole runtime AI provider.
 Automatically saves new Q&A pairs to KnowledgeItem for future use.
 """
 
@@ -14,10 +14,7 @@ import logging
 from datetime import datetime
 from typing import Optional
 
-from config import (
-    LEAD_THRESHOLD,
-    FREELLMAPI_API_KEY,
-)
+from config import LEAD_THRESHOLD, GEMINI_API_KEY
 from database import SessionLocal
 from models import (
     Session as SessionModel,
@@ -40,13 +37,8 @@ from language_detector import detect_language
 from medical_safety import check_medical_risk
 from working_hours import can_auto_reply
 
-# Import the LLM router and its dependencies
-from llm.provider_router import ProviderRouter
-from llm.provider_manager import ProviderManager
-from llm.state_store import StateStore
-from llm.cost_manager import CostManager
-# Use the configured FreeLLMAPI provider
-from llm.providers.freellmapi_provider import FreeLLMAPIProvider
+# Keep domain logic provider-agnostic; Gemini is injected behind this adapter.
+from llm.providers.gemini_provider import GeminiProvider
 
 logger = logging.getLogger(__name__)
 
@@ -73,30 +65,18 @@ def ensure_facts_keys(facts: dict) -> dict:
     return facts
 
 # ---------- Initialize LLM Router (once at module load) ----------
-_state_store = StateStore()
-_cost_manager = CostManager()
-
- # Build provider instances – configured FreeLLMAPI proxy
-providers = {}
-if FREELLMAPI_API_KEY:
-    providers["freellmapi"] = FreeLLMAPIProvider()
-    logger.info("FreeLLMAPI provider enabled")
+# Single-provider runtime: no scoring, routing, or cross-provider fallback.
+_router = None
+if GEMINI_API_KEY:
+    _router = GeminiProvider()
+    logger.info("Google Gemini provider enabled (model=%s)", _router.model_name)
 else:
-    logger.critical("FREELLMAPI_API_KEY not set. No LLM provider available.")
-
-_provider_manager = ProviderManager(
-    providers=providers,
-    state_store=_state_store,
-    cost_manager=_cost_manager,
-)
-
-_router = ProviderRouter(provider_manager=_provider_manager)
+    logger.critical("GEMINI_API_KEY not set. AI generation is disabled.")
 
 async def shutdown_llm_provider() -> None:
-    """Release the shared LLM provider HTTP client on application shutdown."""
-    provider = providers.get("freellmapi")
-    if provider and hasattr(provider, "aclose"):
-        await provider.aclose()
+    """Close the shared Gemini async client during application shutdown."""
+    if _router is not None:
+        await _router.aclose()
 
 
 # ---------- Prompts ----------
