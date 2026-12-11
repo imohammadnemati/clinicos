@@ -6,7 +6,7 @@ Telegram-first clinic AI assistant MVP.
 
 - Telegram patient intake and conversation handling
 - Clinic/tenant-scoped patient identity
-- AI replies through FreeLLMAPI (OpenAI-compatible endpoint)
+- AI replies through the official Google Gemini SDK (sole runtime AI provider)
 - Medical-risk escalation to human staff
 - Lead creation and pipeline tracking
 - Clinic-scoped knowledge base / FAQ reuse
@@ -23,12 +23,13 @@ Telegram-first clinic AI assistant MVP.
 - `BOT_TOKEN`
 - `OWNER_TELEGRAM_ID`
 - `DATABASE_URL`
-- `FREELLMAPI_API_KEY`
+- `GEMINI_API_KEY`
 
 Recommended:
 - `REDIS_URL`
-- `FREELLMAPI_BASE_URL`
-- `FREELLMAPI_DEFAULT_MODEL`
+- `GEMINI_MODEL` (defaults to `gemini-2.5-flash`)
+- `GEMINI_MAX_TOKENS`
+- `GEMINI_TEMPERATURE`
 - `PDF_REPORT_ENABLED`
 
 ## Railway
@@ -54,6 +55,8 @@ Run locally:
 ```
 python -m pytest -q
 ```
+
+Gemini is the only runtime provider. Provider failures are surfaced to the caller; no alternate provider is attempted. Set `GEMINI_API_KEY` before enabling AI features.
 
 The GitHub workflow at `.github/workflows/tests.yml` runs the same test command for pushes to the main/phase branches and pull requests targeting main.
 
