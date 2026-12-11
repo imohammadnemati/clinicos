@@ -592,3 +592,15 @@ def test_reschedule_rejects_duplicate_scheduled_appointment():
         assert reschedule_appointment(15, new_date, 99, 7) is False
 
     db.commit.assert_not_called()
+
+def test_notification_scheduler_skips_and_closes_coroutine_without_event_loop():
+    import asyncio
+    from appointment_engine import _schedule_background_notification
+
+    async def notification():
+        return None
+
+    coro = notification()
+    with patch("appointment_engine.asyncio.get_running_loop", side_effect=RuntimeError):
+        assert _schedule_background_notification(coro, "test operation") is False
+    assert coro.cr_frame is None
