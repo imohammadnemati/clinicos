@@ -15,7 +15,7 @@ Telegram-first clinic AI assistant MVP.
 - Working-hours aware auto-reply
 - Facial analysis with MediaPipe landmarks and safety-sanitized recommendations
 - Optional PDF facial report
-- Redis-backed provider state when Redis is configured
+- Single-provider Gemini AI service with no provider routing or fallback
 - Regression tests and GitHub Actions test workflow
 
 ## Required environment
@@ -56,7 +56,7 @@ Run locally:
 python -m pytest -q
 ```
 
-Gemini is the only runtime provider. Provider failures are surfaced to the caller; no alternate provider is attempted. Set `GEMINI_API_KEY` before enabling AI features.
+Gemini is the only runtime provider. The application service preserves a provider-agnostic internal interface, while the Gemini adapter contains SDK-specific code. Provider failures are surfaced to the caller; no alternate provider is attempted. Set `GEMINI_API_KEY` before enabling AI features.
 
 The GitHub workflow at `.github/workflows/tests.yml` runs the same test command for pushes to the main/phase branches and pull requests targeting main.
 
