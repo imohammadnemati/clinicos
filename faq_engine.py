@@ -183,8 +183,8 @@ def find_approved_faq(db, clinic_id: int, question: str, language: str = "fa") -
             continue
         overlap = len(query_tokens & candidate_tokens)
         score = overlap / max(len(query_tokens), len(candidate_tokens))
-        if normalized in normalize_question(item.question_text or ""):
-            score = max(score, 0.95)
+        if normalized == normalize_question(item.question_text or ""):
+            score = 1.0
         if score > best_score:
             best, best_score = item, score
 
