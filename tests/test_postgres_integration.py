@@ -493,8 +493,7 @@ def test_followup_delivery_requires_explicit_active_consent(pg_sessions, clinic_
     async def fake_send(*args, **kwargs):
         raise AssertionError("A message must never be sent without explicit consent")
 
-    with patch("followup_engine.SessionLocal", pg_sessions), \\
-         patch("appointment_engine.send_telegram_message", side_effect=fake_send):
+    with patch("followup_engine.SessionLocal", pg_sessions), patch("appointment_engine.send_telegram_message", side_effect=fake_send):
         result = asyncio.run(service.process_due_followups())
     assert result["cancelled"] == 1
     assert result["sent"] == 0
