@@ -104,3 +104,29 @@ Recorded verification:
 Patient identity and data access must remain scoped to a trusted clinic context. Cross-clinic identity resolution and appointment operations must fail closed. Facial-analysis output is sanitized before persistence or delivery; it is not a diagnosis and must not replace clinician review.
 
 Medical Safety > Privacy > Authorization > Platform Policy > Domain Truth > Approved Knowledge > AI Reasoning > Commercial Optimization.
+
+## Staff Mini App (Phase 1)
+
+The first staff-facing Mini App slice is served by `staff_api.py` and `staff_dashboard.html`.
+It provides clinic-scoped operational metrics, follow-up queue review/cancellation,
+FAQ review, and weekly reporting. It authenticates every API request using Telegram
+WebApp `initData` signature verification and a one-hour freshness window. The server
+resolves the staff member, role, and clinic from the verified Telegram identity; the
+client cannot submit a trusted role or clinic ID.
+
+### Railway deployment
+
+- Keep the Telegram bot process running with `python bot.py`.
+- Run the staff API as a separate web process with `python staff_api.py` (the repository
+  Procfile declares `web` and `worker` process types).
+- Expose the web process over HTTPS and set `WEBAPP_URL` to its public HTTPS root URL.
+- Re-deploy the bot after setting `WEBAPP_URL`; authorized owner, doctor, and secretary
+  accounts can then open `/staff_app` in Telegram.
+- The API uses the existing `BOT_TOKEN` to verify Telegram signatures and the existing
+  `DATABASE_URL` for clinic membership. Do not expose `BOT_TOKEN` or send it to the browser.
+
+The Mini App does not run database migrations. Apply reviewed migrations through the
+normal deployment process before enabling it. This first UI slice is not a production
+security certification; use HTTPS, restrict Railway access, and validate the deployed
+service before onboarding real clinics.
+
