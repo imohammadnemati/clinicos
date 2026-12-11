@@ -18,6 +18,17 @@ def get_secretary_briefing(db, clinic_id: int, limit: int = 5) -> dict:
         raise ValueError("A trusted clinic_id is required")
     limit = max(1, min(int(limit), 20))
 
+    appointment_count = db.query(AppointmentRequest).join(
+        Lead, Lead.id == AppointmentRequest.lead_id
+    ).join(
+        Patient, Patient.id == Lead.patient_id
+    ).filter(
+        AppointmentRequest.clinic_id == clinic_id,
+        AppointmentRequest.status == "pending",
+        Lead.clinic_id == clinic_id,
+        Patient.clinic_id == clinic_id,
+    ).count()
+
     appointment_rows = db.query(
         AppointmentRequest.id,
         AppointmentRequest.suggested_date,
@@ -77,14 +88,14 @@ def get_secretary_briefing(db, clinic_id: int, limit: int = 5) -> dict:
 
     return {
         "generated_at": datetime.utcnow().isoformat(),
-        "appointment_requests_count": len(appointment_rows),
+        "appointment_requests_count": appointment_count,
         "appointment_requests": [{
             "id": row[0],
             "suggested_date": row[1].isoformat() if row[1] else None,
             "patient_name": row[2] or "نامشخص",
             "service": row[3] or "نامشخص",
         } for row in appointment_rows],
-        "human_handoffs_count": len(escalation_rows),
+        "human_handoffs_count": len(human_session_ids),
         "human_handoffs": [{
             "id": row[0],
             "reason": row[1] or "نیازمند بررسی",
