@@ -186,3 +186,40 @@ def test_patient_message_rejects_missing_trusted_clinic_before_db_access():
         )
         assert result is None
         session.assert_not_called()
+
+def test_non_owner_cannot_open_staff_management_callbacks():
+    import asyncio
+    from unittest.mock import AsyncMock, MagicMock
+    from telegram.ext import ConversationHandler
+    from bot import staff_menu_callback, remove_staff_callback
+
+    for handler in (staff_menu_callback, remove_staff_callback):
+        query = MagicMock(data="staff_add_doctor")
+        query.answer = AsyncMock()
+        query.edit_message_text = AsyncMock()
+        update = MagicMock(callback_query=query, effective_user=MagicMock(id=123))
+        context = MagicMock()
+        with patch("bot.get_user_role", return_value="secretary"):
+            result = asyncio.run(handler(update, context))
+        assert result in (None, ConversationHandler.END)
+        query.edit_message_text.assert_awaited_once()
+        context.user_data.__setitem__.assert_not_called()
+
+
+def test_non_owner_cannot_confirm_staff_creation():
+    import asyncio
+    from unittest.mock import AsyncMock, MagicMock
+    from telegram.ext import ConversationHandler
+    from bot import add_staff_confirm
+
+    message = MagicMock(text="yes")
+    message.reply_text = AsyncMock()
+    update = MagicMock(message=message, effective_user=MagicMock(id=456))
+    context = MagicMock()
+    context.user_data = {"new_staff_role": "doctor", "new_staff_id": 789}
+    with patch("bot.get_user_role", return_value="secretary"):
+        result = asyncio.run(add_staff_confirm(update, context))
+    assert result == ConversationHandler.END
+    message.reply_text.assert_awaited_once()
+    assert "new_staff_role" not in context.user_data
+
