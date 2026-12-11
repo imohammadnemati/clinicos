@@ -43,6 +43,7 @@ The clinic owner membership is recorded in `ClinicMembership`; the current patie
 - A clinic owner can open the HTTPS Mini App with `/connect_bot <clinic_id>`; Platform Owners can also open it from a clinic's central overview.
 - The Mini App accepts the bot token only in a password field and sends it via an authenticated HTTPS POST. It never writes the token to browser storage, URL parameters, or logs.
 - The API verifies Telegram `getMe`, enforces Platform Owner or exact-clinic owner membership, encrypts the token and webhook secret with the dedicated Fernet key, and returns only the verified bot identity.
+- Clinic owners can open the form with `/connect_bot <clinic_id>`; Platform Owners can also open it from the central clinic overview.
 - Required Railway secret on the staff API service: `TELEGRAM_BOT_TOKEN_ENCRYPTION_KEY` (Fernet key). If absent, token registration fails closed.
 - The bot remains `pending`; webhook registration and message processing are deliberately disabled until the tenant webhook gateway is implemented.
 
