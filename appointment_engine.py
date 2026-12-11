@@ -269,7 +269,13 @@ async def send_reminders():
 
     sent = 0
     for appt in appointments:
-        alias = db.query(PatientAlias).filter_by(patient_id=appt.patient_id, platform='telegram').first()
+        patient = db.query(Patient).filter(
+            Patient.id == appt.patient_id,
+            Patient.clinic_id == appt.clinic_id,
+        ).first()
+        alias = db.query(PatientAlias).filter_by(
+            patient_id=appt.patient_id, platform='telegram'
+        ).first() if patient else None
         if alias and alias.external_user_id:
             hours_left = int((appt.appointment_date - now).total_seconds() / 3600)
             date_str = appt.appointment_date.strftime("%Y/%m/%d %H:%M")
@@ -400,6 +406,7 @@ def get_today_appointments(clinic_id: int) -> List[Dict]:
     end = start + timedelta(days=1)
     appointments = db.query(Appointment, Patient).join(Patient).filter(
         Appointment.clinic_id == clinic_id,
+        Patient.clinic_id == clinic_id,
         Appointment.status == APPOINTMENT_SCHEDULED,
         Appointment.appointment_date >= start,
         Appointment.appointment_date < end
