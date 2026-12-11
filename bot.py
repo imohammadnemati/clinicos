@@ -16,12 +16,12 @@ import requests
 from datetime import datetime, timedelta
 from typing import Optional
 
-from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup, ReplyKeyboardMarkup
+from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup, ReplyKeyboardMarkup, WebAppInfo
 from telegram.ext import (
     Application, CommandHandler, CallbackQueryHandler, MessageHandler,
     ConversationHandler, filters, ContextTypes
 )
-from config import BOT_TOKEN, OWNER_TELEGRAM_ID, GEMINI_API_KEY
+from config import BOT_TOKEN, OWNER_TELEGRAM_ID, GEMINI_API_KEY, WEBAPP_URL
 from database import SessionLocal, init_db
 from models import (
     Clinic, Staff, Patient, PatientAlias, Lead, Appointment,
@@ -1260,6 +1260,26 @@ async def reschedule_appointment_command(update: Update, context: ContextTypes.D
         )
 
 
+
+async def staff_app_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Open the authenticated staff Mini App for verified clinic staff."""
+    user_id = update.effective_user.id
+    role = get_user_role(user_id)
+    clinic_id = get_user_clinic_id(user_id)
+    if role not in ("owner", "doctor", "secretary") or clinic_id is None:
+        await update.effective_message.reply_text("این بخش فقط برای اعضای مجاز تیم کلینیک فعال است.")
+        return
+    if not WEBAPP_URL:
+        await update.effective_message.reply_text("پنل مدیریتی هنوز پیکربندی نشده است.")
+        return
+    await update.effective_message.reply_text(
+        "برای ورود به پنل عملیات کلینیک، دکمه زیر را انتخاب کنید.",
+        reply_markup=InlineKeyboardMarkup([[
+            InlineKeyboardButton("باز کردن پنل کلینیک", web_app=WebAppInfo(url=WEBAPP_URL))
+        ]]),
+    )
+
+
 # ========== Error Handler ==========
 async def error_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     logger.error(f"Exception: {context.error}", exc_info=context.error)
@@ -1341,6 +1361,7 @@ def main():
     app.add_handler(CommandHandler("faq_reject", faq_reject_command))
     app.add_handler(CommandHandler("secretary_briefing", secretary_briefing_command))
     app.add_handler(CommandHandler("weekly_report", weekly_report_command))
+    app.add_handler(CommandHandler("staff_app", staff_app_command))
     app.add_handler(CallbackQueryHandler(language_callback, pattern='^lang_'))
     app.add_handler(ConversationHandler(
         entry_points=[CallbackQueryHandler(staff_menu_callback, pattern='^staff_add_')],
