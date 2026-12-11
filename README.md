@@ -27,7 +27,17 @@ Telegram-first AI assistant for aesthetic clinics. The current repository state 
 - Telegram-authenticated staff Mini App: clinic dashboard, follow-up queue, FAQ review, and weekly report
 - PostgreSQL integration tests and GitHub Actions CI
 
-## Multi-clinic platform foundation\n\nThe platform-level multi-clinic and tenant bot fleet architecture is documented in `clinicos-review/CLINICOS_MULTI_CLINIC_AND_BOT_FLEET_SPEC.md`. The initial registry foundation adds platform identities, multi-clinic memberships, encrypted bot credential records, platform audit logs, and a Platform Owner-only clinic directory/overview service. Tenant bot delivery is not active yet; secure onboarding and webhook fleet routing remain subsequent stages.\n\nBefore enabling bot credential onboarding, configure `TELEGRAM_BOT_TOKEN_ENCRYPTION_KEY` (or a versioned `TELEGRAM_BOT_TOKEN_ENCRYPTION_KEYS` JSON keyring) as a Railway secret. Never put bot tokens or encryption keys in source control, ordinary Telegram chat messages, logs, or browser storage.\n\n## Product scope still in progress
+## Multi-clinic platform foundation\n\nThe platform-level multi-clinic and tenant bot fleet architecture is documented in `clinicos-review/CLINICOS_MULTI_CLINIC_AND_BOT_FLEET_SPEC.md`. The initial registry foundation adds platform identities, multi-clinic memberships, encrypted bot credential records, platform audit logs, and a Platform Owner-only clinic directory/overview service. Tenant bot delivery is not active yet; secure onboarding and webhook fleet routing remain subsequent stages.\n\nBefore enabling bot credential onboarding, configure `TELEGRAM_BOT_TOKEN_ENCRYPTION_KEY` (or a versioned `TELEGRAM_BOT_TOKEN_ENCRYPTION_KEYS` JSON keyring) as a Railway secret. Never put bot tokens or encryption keys in source control, ordinary Telegram chat messages, logs, or browser storage.\n\n## Platform Owner clinic administration
+
+The central bot exposes `/clinics` and a Platform Owner-only menu. It supports:
+- Listing registered clinics with non-identifying aggregate counts and bot connection status.
+- Selecting a clinic to inspect its aggregate operational overview.
+- Creating a clinic with a unique subdomain and an initial owner membership.
+- Auditing clinic creation and cross-tenant overview access.
+
+The clinic owner membership is recorded in `ClinicMembership`; the current patient-facing bot runtime is not yet multi-bot aware. Newly created clinics therefore remain in a setup state until the secure bot onboarding and tenant webhook gateway stages are completed. The central overview intentionally does not expose patient records or images.
+
+## Product scope still in progress
 
 The broader Clinicos vision is larger than the current Phase 1 implementation. The staff Mini App is an initial operational slice, not a complete clinic-management interface. Full web/mobile clients, advanced reporting and analytics, follow-up retry/recovery and policy configuration UI, full secretary copilot workflows, A/B testing, and the complete multi-agent workflow remain in progress. Do not treat these roadmap items as finished features.
 
