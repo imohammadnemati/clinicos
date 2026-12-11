@@ -10,7 +10,7 @@ from models import (
     Appointment, AppointmentRequest, Lead, PipelineHistory,
     PatientAlias, Staff, Clinic, Patient
 )
-from config import BOT_TOKEN
+from config import BOT_TOKEN, DEFAULT_REMINDER_HOURS
 import requests
 import asyncio
 import logging
@@ -27,7 +27,6 @@ APPOINTMENT_REQUEST_PENDING = "pending"
 APPOINTMENT_REQUEST_CONFIRMED = "confirmed"
 APPOINTMENT_REQUEST_CANCELLED = "cancelled"
 
-DEFAULT_REMINDER_HOURS = 24
 MAX_RESCHEDULE_ATTEMPTS = 3
 
 # ========== Helper Functions ==========
@@ -432,6 +431,7 @@ async def check_no_shows():
             Appointment.no_show == False
         ).all()
 
+        marked_count = 0
         for appt in past_appointments:
             patient = db.query(Patient).filter(
                 Patient.id == appt.patient_id,
@@ -442,6 +442,7 @@ async def check_no_shows():
                 continue
             appt.status = APPOINTMENT_NO_SHOW
             appt.no_show = True
+            marked_count += 1
             lead = db.query(Lead).filter(
                 Lead.id == appt.lead_id,
                 Lead.clinic_id == appt.clinic_id,
@@ -451,7 +452,7 @@ async def check_no_shows():
                 ph = PipelineHistory(lead_id=lead.id, stage="no_show", changed_at=datetime.utcnow())
                 db.add(ph)
         db.commit()
-        logger.info("Marked %s no-shows.", len(past_appointments))
+        logger.info("Marked %s no-shows.", marked_count)
     except Exception:
         db.rollback()
         logger.exception("No-show processing failed.")
