@@ -31,6 +31,7 @@ from patient_agent import process_patient_message, shutdown_llm_provider
 from appointment_engine import create_appointment_request, confirm_appointment, cancel_appointment, reschedule_appointment
 from kpi_engine import get_kpi_summary
 from scheduler import start_scheduler
+from followup_engine import list_followups, cancel_followup
 from i18n import get_text
 
 # Import role utilities
@@ -736,6 +737,60 @@ async def remove_staff_callback(update: Update, context: ContextTypes.DEFAULT_TY
     finally:
         db.close()
 
+async def followups_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Show clinic-scoped pending and failed follow-up tasks to authorized staff."""
+    user_id = update.effective_user.id
+    role = get_user_role(user_id)
+    clinic_id = get_user_clinic_id(user_id)
+    if role not in ("owner", "doctor", "secretary") or clinic_id is None:
+        await update.message.reply_text("این بخش فقط برای اعضای مجاز تیم کلینیک فعال است.")
+        return
+
+    rows = list_followups(clinic_id, status="pending", limit=20)
+    failed = list_followups(clinic_id, status="failed", limit=20)
+    rows = rows + failed
+    if not rows:
+        await update.message.reply_text("پیگیری در انتظار یا ناموفق وجود ندارد.")
+        return
+
+    db = SessionLocal()
+    try:
+        lines = ["پیگیری‌های کلینیک (حداکثر ۴۰ مورد):"]
+        for item in rows:
+            patient = db.query(Patient).filter(
+                Patient.id == item["patient_id"],
+                Patient.clinic_id == clinic_id,
+            ).first()
+            patient_name = patient.name if patient else "بیمار نامشخص"
+            due = (item["due_at"] or "")[:16].replace("T", " ")
+            status_label = "ناموفق" if item["status"] == "failed" else "در انتظار"
+            lines.append(
+                f'#{item["id"]} | {patient_name} | {due} | {status_label}'
+            )
+        lines.append("لغو مورد: /cancel_followup شناسه")
+        await update.message.reply_text("\n".join(lines))
+    finally:
+        db.close()
+
+
+async def cancel_followup_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Cancel a pending follow-up only inside the authenticated staff clinic."""
+    user_id = update.effective_user.id
+    role = get_user_role(user_id)
+    clinic_id = get_user_clinic_id(user_id)
+    if role not in ("owner", "doctor", "secretary") or clinic_id is None:
+        await update.message.reply_text("دسترسی مجاز نیست.")
+        return
+    if not context.args or not context.args[0].isdigit():
+        await update.message.reply_text("فرمت صحیح: /cancel_followup شناسه")
+        return
+    cancelled = cancel_followup(int(context.args[0]), clinic_id)
+    await update.message.reply_text(
+        "پیگیری لغو شد." if cancelled else
+        "پیگیری پیدا نشد، متعلق به کلینیک شما نیست یا قبلاً پردازش شده است."
+    )
+
+
 # ========== Other Feature Handlers ==========
 async def show_leads(update: Update, context: ContextTypes.DEFAULT_TYPE,
                       clinic_id: int, lang: str = "fa"):
@@ -1115,6 +1170,8 @@ def main():
     app.add_handler(CommandHandler("confirm_appt", confirm_appointment_command))
     app.add_handler(CommandHandler("cancel_appt", cancel_appointment_command))
     app.add_handler(CommandHandler("reschedule_appt", reschedule_appointment_command))
+    app.add_handler(CommandHandler("followups", followups_command))
+    app.add_handler(CommandHandler("cancel_followup", cancel_followup_command))
     app.add_handler(CallbackQueryHandler(language_callback, pattern='^lang_'))
     app.add_handler(ConversationHandler(
         entry_points=[CallbackQueryHandler(staff_menu_callback, pattern='^staff_add_')],
