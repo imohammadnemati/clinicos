@@ -33,6 +33,7 @@ from kpi_engine import get_kpi_summary
 from scheduler import start_scheduler
 from followup_engine import list_followups, cancel_followup
 from faq_engine import list_faq_items, approve_faq, reject_faq
+from secretary_copilot import get_secretary_briefing
 from i18n import get_text
 
 # Import role utilities
@@ -863,6 +864,45 @@ async def faq_reject_command(update: Update, context: ContextTypes.DEFAULT_TYPE)
     await _review_faq_command(update, context, "reject")
 
 
+async def secretary_briefing_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Show a read-only, clinic-scoped work queue for authorized staff."""
+    user_id = update.effective_user.id
+    role = get_user_role(user_id)
+    clinic_id = get_user_clinic_id(user_id)
+    if role not in ("owner", "doctor", "secretary") or clinic_id is None:
+        await update.message.reply_text("این گزارش فقط برای اعضای مجاز کلینیک فعال است.")
+        return
+    db = SessionLocal()
+    try:
+        report = get_secretary_briefing(db, clinic_id, limit=5)
+        lines = [
+            "گزارش عملیاتی منشی کلینیک",
+            f'درخواست نوبت در انتظار: {report["appointment_requests_count"]}',
+            f'ارجاع‌های انسانی باز: {report["human_handoffs_count"]}',
+            f'پیگیری در انتظار ارسال: {report["followups_pending"]}',
+            f'پیگیری ناموفق: {report["followups_failed"]}',
+            f'پاسخ FAQ نیازمند تأیید: {report["faq_candidates_pending"]}',
+        ]
+        if report["appointment_requests"]:
+            lines.append("\nدرخواست‌های نوبت:")
+            for item in report["appointment_requests"]:
+                when = (item["suggested_date"] or "زمان ثبت نشده")[:16].replace("T", " ")
+                lines.append(
+                    f'#{item["id"]} | {item["patient_name"]} | '
+                    f'{item["service"]} | {when}'
+                )
+        if report["human_handoffs"]:
+            lines.append("\nارجاع‌های نیازمند رسیدگی:")
+            for item in report["human_handoffs"]:
+                lines.append(
+                    f'#{item["id"]} | {item["patient_name"]} | {item["reason"]}'
+                )
+        lines.append("\nاین گزارش فقط وضعیت صف‌ها را نمایش می‌دهد و هیچ موردی را خودکار تأیید یا ارسال نمی‌کند.")
+        await update.message.reply_text("\n".join(lines))
+    finally:
+        db.close()
+
+
 # ========== Other Feature Handlers ==========
 async def show_leads(update: Update, context: ContextTypes.DEFAULT_TYPE,
                       clinic_id: int, lang: str = "fa"):
@@ -1247,6 +1287,7 @@ def main():
     app.add_handler(CommandHandler("faq_pending", faq_pending_command))
     app.add_handler(CommandHandler("faq_approve", faq_approve_command))
     app.add_handler(CommandHandler("faq_reject", faq_reject_command))
+    app.add_handler(CommandHandler("secretary_briefing", secretary_briefing_command))
     app.add_handler(CallbackQueryHandler(language_callback, pattern='^lang_'))
     app.add_handler(ConversationHandler(
         entry_points=[CallbackQueryHandler(staff_menu_callback, pattern='^staff_add_')],
