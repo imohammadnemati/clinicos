@@ -16,6 +16,13 @@ def _decode_list(value):
         return []
 
 
+def _safe_count(value):
+    try:
+        return max(0, int(value or 0))
+    except (TypeError, ValueError):
+        return 0
+
+
 def _aggregate(rows):
     totals = {
         "messages": 0,
@@ -41,7 +48,7 @@ def _aggregate(rows):
         totals["lost_revenue_estimate"] += row.lost_revenue or 0
         for item in _decode_list(row.top_objections):
             if isinstance(item, dict) and item.get("category"):
-                objections[str(item["category"])] += max(0, int(item.get("count", 1) or 0))
+                objections[str(item["category"])] += _safe_count(item.get("count", 1))
         for item in _decode_list(row.top_services):
             if isinstance(item, dict) and item.get("service"):
                 services[str(item["service"])] += max(0, int(item.get("count", 1) or 0))
