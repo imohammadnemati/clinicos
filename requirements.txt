@@ -22,9 +22,10 @@ google-genai>=2.28.0,<3.0.0
 # ============================================================
 # Facial Analysis & Computer Vision
 # ============================================================
-mediapipe==0.10.8               # Face Mesh 468 landmarks
-opencv-python-headless==4.9.0.80 # Image processing (no GUI)
-numpy<2.0                       # Required by mediapipe and opencv
+mediapipe==0.10.21              # Legacy Face Mesh API used by this codebase
+opencv-contrib-python==4.11.0.86 # Required by MediaPipe; pin below OpenCV 5
+numpy<2.0                       # MediaPipe 0.10.21 requires NumPy <2
+protobuf>=4.25.3,<5             # MediaPipe 0.10.21 compatibility
 pillow==10.1.0                  # Image manipulation
 reportlab==4.0.4                # PDF report generation
 
