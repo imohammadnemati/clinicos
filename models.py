@@ -24,7 +24,7 @@ class PlatformUser(Base):
     __tablename__ = 'platform_users'
     id = Column(Integer, primary_key=True)
     telegram_id = Column(BigInteger, nullable=False, unique=True, index=True)
-    role = Column(String(30), nullable=False, default='platform_owner')
+    role = Column(String(30), nullable=False, default='clinic_user', server_default='clinic_user')
     status = Column(String(20), nullable=False, default='active')
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
