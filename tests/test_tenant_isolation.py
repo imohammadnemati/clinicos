@@ -162,3 +162,24 @@ def test_reset_recovery_attempts_filters_by_clinic():
     db.query.return_value.filter.assert_called_once()
     rendered = " ".join(str(arg) for arg in db.query.return_value.filter.call_args.args)
     assert "leads.clinic_id" in rendered
+
+
+
+def test_patient_message_rejects_missing_trusted_clinic_before_db_access():
+    import asyncio
+    from patient_agent import process_patient_message
+
+    with patch("patient_agent.SessionLocal") as session:
+        result = asyncio.run(
+            process_patient_message(
+                update=None,
+                context=None,
+                clinic_id=None,
+                platform="telegram",
+                external_user_id="123",
+                raw_text="سلام",
+                db=None,
+            )
+        )
+        assert result is None
+        session.assert_not_called()
