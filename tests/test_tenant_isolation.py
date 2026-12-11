@@ -292,3 +292,73 @@ def test_staff_confirmation_uses_verified_clinic_staff_id():
     assert confirm.call_args.args[2] == 44
     message.reply_text.assert_awaited_once()
 
+
+
+def test_confirmation_rejects_staff_without_allowed_role():
+    from appointment_engine import confirm_appointment
+    from models import AppointmentRequest, Lead, Staff
+    from datetime import datetime, timedelta
+
+    request = MagicMock(id=12, status="pending", clinic_id=7, lead_id=30)
+    lead = MagicMock(id=30, clinic_id=7, patient_id=40, service="filler")
+    patient = MagicMock(id=40, clinic_id=7)
+    db = MagicMock()
+    request_query = MagicMock()
+    request_query.filter_by.return_value.with_for_update.return_value.first.return_value = request
+    lead_query = MagicMock()
+    lead_query.filter_by.return_value.first.return_value = lead
+    staff_query = MagicMock()
+    staff_query.filter.return_value.first.return_value = None
+    patient_query = MagicMock()
+    patient_query.filter.return_value.first.return_value = patient
+    db.query.side_effect = lambda model: {
+        AppointmentRequest: request_query,
+        Lead: lead_query,
+        Staff: staff_query,
+        Patient: patient_query,
+    }[model]
+
+    with patch("appointment_engine.SessionLocal", return_value=db):
+        assert confirm_appointment(12, datetime.utcnow() + timedelta(days=2), 99) is False
+
+    db.add.assert_not_called()
+    db.commit.assert_not_called()
+
+
+def test_cancellation_rejects_staff_without_allowed_role():
+    from appointment_engine import cancel_appointment
+    from models import Appointment, Staff
+
+    appointment = MagicMock(
+        id=15, clinic_id=7, status="scheduled", lead_id=30,
+        patient_id=40, service="botox"
+    )
+    db = MagicMock()
+    appointment_query = MagicMock()
+    appointment_query.filter_by.return_value.with_for_update.return_value.first.return_value = appointment
+    staff_query = MagicMock()
+    staff_query.filter.return_value.first.return_value = None
+    db.query.side_effect = lambda model: {
+        Appointment: appointment_query,
+        Staff: staff_query,
+    }[model]
+
+    with patch("appointment_engine.SessionLocal", return_value=db):
+        assert cancel_appointment(15, staff_id=99, clinic_id=7) is False
+
+    assert appointment.status == "scheduled"
+    db.commit.assert_not_called()
+
+
+def test_cancellation_rejects_non_scheduled_appointment():
+    from appointment_engine import cancel_appointment
+    from models import Appointment
+
+    appointment = MagicMock(id=15, clinic_id=7, status="completed")
+    db = MagicMock()
+    db.query.return_value.filter_by.return_value.with_for_update.return_value.first.return_value = appointment
+
+    with patch("appointment_engine.SessionLocal", return_value=db):
+        assert cancel_appointment(15, clinic_id=7) is False
+
+    db.commit.assert_not_called()
