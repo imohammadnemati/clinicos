@@ -718,14 +718,21 @@ async def remove_staff_callback(update: Update, context: ContextTypes.DEFAULT_TY
         staff = db.query(Staff).filter(
             Staff.id == staff_id, Staff.clinic_id == clinic_id
         ).first()
-        if staff:
-            db.delete(staff)
-            db.commit()
-            await query.edit_message_text(
-                get_text("staff_removed", lang).format(name=staff.name)
-            )
-        else:
+        if not staff:
             await query.edit_message_text(get_text("staff_not_found", lang))
+            return
+
+        if staff.role == "owner" or staff.telegram_id == user_id:
+            await query.edit_message_text(
+                "Owner accounts and your own account cannot be removed through this flow."
+            )
+            return
+
+        db.delete(staff)
+        db.commit()
+        await query.edit_message_text(
+            get_text("staff_removed", lang).format(name=staff.name)
+        )
     finally:
         db.close()
 
