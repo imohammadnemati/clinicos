@@ -528,10 +528,10 @@ async def staff_menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
     query = update.callback_query
     await query.answer()
     data = query.data
+    user_id = update.effective_user.id
     if get_user_role(user_id) != "owner":
         await query.edit_message_text("Only clinic owners can manage staff.")
         return ConversationHandler.END
-    user_id = update.effective_user.id
     db = SessionLocal()
     try:
         lang = get_user_language(user_id) or "fa"
@@ -683,10 +683,10 @@ async def remove_staff_callback(update: Update, context: ContextTypes.DEFAULT_TY
     query = update.callback_query
     await query.answer()
     data = query.data
+    user_id = update.effective_user.id
     if get_user_role(user_id) != "owner":
         await query.edit_message_text("Only clinic owners can manage staff.")
         return
-    user_id = update.effective_user.id
     db = SessionLocal()
     try:
         lang = get_user_language(user_id) or "fa"
