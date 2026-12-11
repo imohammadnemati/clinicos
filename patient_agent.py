@@ -219,13 +219,15 @@ async def save_to_knowledge(
     clinic_id: int, question: str, answer: str, db, language: str = "fa"
 ):
     """Store generated Q&A as an unapproved FAQ candidate."""
+    savepoint = db.begin_nested()
     try:
         record_faq_candidate(
             db, clinic_id, question, answer,
             service="general", language=language,
         )
+        savepoint.commit()
     except Exception:
-        db.rollback()
+        savepoint.rollback()
         logger.exception("Failed to record FAQ candidate")
 
 
