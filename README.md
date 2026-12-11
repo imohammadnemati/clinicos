@@ -15,12 +15,30 @@ Telegram-first AI assistant for aesthetic clinics. The current repository state 
 - Facial analysis using the MediaPipe Face Mesh API
 - Sanitized facial-analysis output and optional PDF reporting
 - Appointment concurrency protections and retry-safe reminders
+- Consent-gated follow-up task queue with clinic-scoped cancellation
+- Policy-based follow-up generation from completed appointments and clinic follow-up windows
+- Five-minute follow-up delivery worker with explicit-consent and latest-revocation checks
+- Staff Telegram follow-up commands: `/followups`, `/cancel_followup <id>`
+- Governed FAQ lifecycle: AI-generated candidates remain pending until doctor/owner approval
+- Clinic-scoped FAQ review commands: `/faq_pending`, `/faq_approve <id>`, `/faq_reject <id>`
+- Approved, unexpired, language-matched FAQ retrieval with dynamic pricing/availability excluded
 - Versioned Alembic migration baseline
 - PostgreSQL integration tests and GitHub Actions CI
 
 ## Product scope still in progress
 
 The broader Clinicos vision is larger than the current Phase 1 implementation. The full Mini App, web/mobile clients, advanced reporting, A/B testing, complete follow-up automation, secretary copilot, FAQ intelligence, and the complete multi-agent workflow are not yet represented as finished features. Do not treat these roadmap items as implemented.
+
+## Staff Telegram commands
+
+Authorized clinic staff can use:
+
+- `/followups` — list pending and failed follow-up tasks in their clinic.
+- `/cancel_followup <id>` — cancel a pending follow-up in their clinic.
+- `/faq_pending` — review AI-generated FAQ candidates.
+- `/faq_approve <id>` and `/faq_reject <id>` — owner/doctor-only review actions.
+
+AI-generated answers are not trusted knowledge until approved by an owner or doctor. FAQ matching is clinic- and language-scoped, uses conservative lexical similarity, and does not answer dynamic pricing or appointment-availability questions.
 
 ## Runtime configuration
 
