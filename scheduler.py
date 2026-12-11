@@ -13,7 +13,7 @@ from appointment_engine import send_reminders, check_no_shows
 from kpi_engine import calculate_daily_kpi
 from database import SessionLocal
 from models import Clinic
-from followup_engine import process_due_followups
+from followup_engine import process_due_followups, generate_policy_followups
 
 logger = logging.getLogger(__name__)
 
@@ -39,8 +39,10 @@ async def nightly_jobs():
     except Exception as e:
         logger.error(f"❌ Lost lead recovery failed: {e}")
 
-    # 2. Process consent-gated patient follow-ups
+    # 2. Generate and process consent-gated patient follow-ups
     try:
+        generated = generate_policy_followups()
+        logger.info("Policy follow-ups generated: %s", generated)
         result = await process_due_followups()
         logger.info("Follow-up queue processed: %s", result)
     except Exception as e:
