@@ -48,12 +48,12 @@ def test_patient_language_uses_telegram_alias_not_patient_telegram_id():
     db = MagicMock()
     staff_query = db.query.return_value
     staff_query.filter_by.return_value.first.return_value = None
-    staff_query.join.return_value.filter.return_value.first.return_value = ("en",)
+    staff_query.join.return_value.filter.return_value.distinct.return_value.all.return_value = [(10, "en")]
 
     with patch("utils.role_utils.SessionLocal", return_value=db):
         assert get_user_language(12345) == "en"
 
-    db.query.assert_any_call(Patient.preferred_language)
+    db.query.assert_any_call(Patient.clinic_id, Patient.preferred_language)
 
 
 def test_ambiguous_patient_language_fails_closed():
