@@ -34,6 +34,7 @@ Optional configuration includes:
 - `GEMINI_TEMPERATURE`
 - `REDIS_URL`
 - `PDF_REPORT_ENABLED`
+- `TEST_DATABASE_URL` (optional; dedicated PostgreSQL URL for database integration tests)
 
 Gemini is the only permitted runtime provider. The internal AI service abstraction is retained, but there is no alternate-provider routing or fallback. A missing Gemini API key disables AI initialization; configure the key before enabling AI features.
 
@@ -52,12 +53,13 @@ python -m pytest -q
 
 The active workflow is `.github/workflows/ci.yml`. It runs on pull requests targeting `main` and pushes to `main`, using Python 3.11. It installs dependencies, runs `pip check`, compiles Python modules, and executes the test suite.
 
-Latest recorded CI verification for this remediation branch:
+Latest verification for this remediation branch:
 
-- GitHub Actions run: [#16](https://github.com/imohammadnemati/clinicos/actions/runs/48798660777)
-- Result: success
-- Tests: 29 passed
-- The test suite uses mocked Gemini clients; this run does not verify live Gemini credentials or an end-to-end Telegram deployment.
+- GitHub Actions: [Run #48818522586](https://github.com/imohammadnemati/clinicos/actions/runs/48818522586) — success.
+- CI suite: **55 passed, 10 skipped**. The PostgreSQL-only integration tests are skipped in the SQLite CI job and run against the isolated Railway PostgreSQL database instead.
+- Railway staging: **65 passed**, 1 non-blocking Python deprecation warning.
+- PostgreSQL integration tests use a unique temporary schema per test and drop it after each test. Coverage includes appointment lifecycle, tenant isolation, reminder delivery, no-show handling, and concurrent request/confirmation/reschedule/reminder operations.
+- These tests use a fake Telegram sender and mocked Gemini clients. They do not verify live Telegram delivery or live Gemini API credentials.
 
 ## Deployment notes
 
@@ -67,4 +69,4 @@ The repository includes Docker/Railway deployment configuration. Before deployme
 
 Patient identity and data access must remain scoped to a trusted clinic context. Cross-clinic identity resolution and appointment operations are intended to fail closed. Facial-analysis output is sanitized before persistence or delivery; it must not be treated as a diagnosis or as a substitute for clinician review.
 
-A successful CI run is a regression signal, not proof of production readiness. Database migration behavior, live external integrations, operational monitoring, backup/restore, and deployment hardening still require environment-level verification.
+A successful CI or staging run is regression evidence, not proof of production readiness. This repository does not yet include a versioned Alembic migration history; existing production schema upgrades, live external integrations, operational monitoring, backup/restore, and deployment hardening still require separate verification.
