@@ -1,63 +1,70 @@
-# ClinicOS
+# Clinicos
 
-Telegram-first clinic AI assistant MVP.
+Telegram-first AI assistant for aesthetic clinics. The current repository state is an MVP remediation branch, not a production-certified release.
 
-## Current MVP scope
+## Current implemented scope
 
 - Telegram patient intake and conversation handling
-- Clinic/tenant-scoped patient identity
-- AI replies through the official Google Gemini SDK (sole runtime AI provider)
-- Medical-risk escalation to human staff
-- Lead creation and pipeline tracking
-- Clinic-scoped knowledge base / FAQ reuse
-- Appointment request and confirmation workflow
-- Staff/doctor/secretary role handling
-- Working-hours aware auto-reply
-- Facial analysis with MediaPipe landmarks and safety-sanitized recommendations
-- Optional PDF facial report
-- Single-provider Gemini AI service with no provider routing or fallback
-- Regression tests and GitHub Actions test workflow
+- Clinic-scoped patient identity through platform aliases
+- Google Gemini as the sole runtime AI provider
+- Medical-risk escalation to clinic staff
+- Lead creation, scoring, and pipeline tracking
+- Clinic-scoped knowledge/FAQ reuse
+- Appointment request and staff confirmation workflow
+- Staff roles and clinic-aware working-hours behavior
+- Facial analysis using the MediaPipe Face Mesh API
+- Sanitized facial-analysis output and optional PDF reporting
+- Regression tests and GitHub Actions CI
 
-## Required environment
+Some product modules in the broader Clinicos vision (including the full Mini App, web/mobile clients, advanced reporting, A/B testing, and complete automation suite) are not represented as completed in this MVP scope.
+
+## Runtime configuration
+
+Required environment variables:
 
 - `BOT_TOKEN`
 - `OWNER_TELEGRAM_ID`
 - `DATABASE_URL`
 - `GEMINI_API_KEY`
 
-Recommended:
-- `REDIS_URL`
-- `GEMINI_MODEL` (defaults to `gemini-3.8-flash`)
+Optional configuration includes:
+
+- `GEMINI_MODEL` (default: `gemini-3.8-flash`)
 - `GEMINI_MAX_TOKENS`
 - `GEMINI_TEMPERATURE`
+- `REDIS_URL`
 - `PDF_REPORT_ENABLED`
 
-## Railway
+Gemini is the only permitted runtime provider. The internal AI service abstraction is retained, but there is no alternate-provider routing or fallback. A missing Gemini API key disables AI initialization; configure the key before enabling AI features.
 
-The repository includes a Dockerfile and Procfile. The container starts with:
+## Local verification
 
-```
-python bot.py
-```
+Install dependencies and run:
 
-Set the required variables in Railway before deployment. On startup the application creates missing tables and initializes the bootstrap clinic/owner for the initial single-clinic deployment.
-
-## Safety / tenancy
-
-Patient identity is resolved through platform aliases and trusted clinic context. Cross-clinic patient lookup, session access, appointment actions, identity merges, and facial analysis persistence are fail-closed.
-
-Facial-analysis LLM output is accepted only as structured JSON and is sanitized before persistence or delivery. Prescriptive quantities are never persisted.
-
-## Verification
-
-Run locally:
-
-```
+```bash
+python -m pip install -r requirements.txt
+python -m pip check
+python -m compileall -q .
 python -m pytest -q
 ```
 
-Gemini is the only runtime provider. The application service preserves a provider-agnostic internal interface, while the Gemini adapter contains SDK-specific code. Provider failures are surfaced to the caller; no alternate provider is attempted. Set `GEMINI_API_KEY` before enabling AI features.
+## Continuous integration
 
-The GitHub workflow at `.github/workflows/tests.yml` runs the same test command for pushes to the main/phase branches and pull requests targeting main.
+The active workflow is `.github/workflows/ci.yml`. It runs on pull requests targeting `main` and pushes to `main`, using Python 3.11. It installs dependencies, runs `pip check`, compiles Python modules, and executes the test suite.
 
-Runtime tests must be considered unverified until a real CI run or local test execution reports success.
+Latest recorded CI verification for this remediation branch:
+
+- GitHub Actions run: [#16](https://github.com/imohammadnemati/clinicos/actions/runs/48798660777)
+- Result: success
+- Tests: 29 passed
+- The test suite uses mocked Gemini clients; this run does not verify live Gemini credentials or an end-to-end Telegram deployment.
+
+## Deployment notes
+
+The repository includes Docker/Railway deployment configuration. Before deployment, configure the required environment variables and validate database connectivity, Telegram bot behavior, and live Gemini access in the target environment.
+
+## Safety and tenancy
+
+Patient identity and data access must remain scoped to a trusted clinic context. Cross-clinic identity resolution and appointment operations are intended to fail closed. Facial-analysis output is sanitized before persistence or delivery; it must not be treated as a diagnosis or as a substitute for clinician review.
+
+A successful CI run is a regression signal, not proof of production readiness. Database migration behavior, live external integrations, operational monitoring, backup/restore, and deployment hardening still require environment-level verification.
