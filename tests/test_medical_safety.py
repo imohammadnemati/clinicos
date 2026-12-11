@@ -66,7 +66,7 @@ def test_unapproved_or_expired_knowledge_is_not_used():
     query = db.query.return_value
     query.filter.return_value.order_by.return_value.all.return_value = []
     provider_answer = "Please consult the clinic team."
-    with patch("patient_agent._router.generate", new_callable=pytest.AsyncMock, return_value=provider_answer):
+    with patch("patient_agent._router.generate", new_callable=AsyncMock, return_value=provider_answer):
         import asyncio
         result = asyncio.run(generate_reply(7, "What is the price?", 3, "fa", "", db))
 
