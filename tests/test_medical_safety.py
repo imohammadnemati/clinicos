@@ -1,4 +1,5 @@
 import pytest
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from handlers.facial_analysis import _safe_analysis_data, _build_safe_report_text
 
