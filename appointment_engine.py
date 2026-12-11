@@ -99,7 +99,7 @@ def create_appointment_request(lead_id: int, suggested_date: datetime, notes: Op
 
     db = SessionLocal()
     try:
-        lead = db.query(Lead).filter_by(id=lead_id).first()
+        lead = db.query(Lead).filter_by(id=lead_id).with_for_update().first()
         if not lead or not lead.clinic_id:
             logger.error("Lead %s not found or has no clinic.", lead_id)
             return None
@@ -309,7 +309,7 @@ def reschedule_appointment(
         patient = db.query(Patient).filter(
             Patient.id == appt.patient_id,
             Patient.clinic_id == clinic_id,
-        ).first()
+        ).with_for_update().first()
         if not patient:
             return False
         duplicate = db.query(Appointment).filter(
@@ -349,7 +349,7 @@ def complete_appointment(
     """Mark appointment as completed and optionally record revenue."""
     db = SessionLocal()
     try:
-        appt = db.query(Appointment).filter_by(id=appointment_id).first()
+        appt = db.query(Appointment).filter_by(id=appointment_id).with_for_update().first()
         if not appt or appt.status != APPOINTMENT_SCHEDULED:
             return False
         if clinic_id is None or appt.clinic_id != clinic_id:
