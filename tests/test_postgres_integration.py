@@ -90,8 +90,7 @@ def test_postgres_full_appointment_lifecycle(pg_sessions, clinic_data):
     confirmed = suggested + timedelta(hours=1)
     moved = confirmed + timedelta(days=1)
 
-    with _patch_service_db(pg_sessions), \
-         patch.object(service, "_schedule_background_notification", return_value=False):
+    with _patch_service_db(pg_sessions):
         request_id = service.create_appointment_request(lead_id, suggested, "PG integration")
         assert request_id is not None
         assert service.confirm_appointment(request_id, confirmed, clinic_data["staff"]) is True
@@ -155,8 +154,7 @@ def test_postgres_concurrent_confirmations_for_same_patient_and_time(pg_sessions
 
     def confirm(request_id):
         barrier.wait(timeout=10)
-        with _patch_service_db(pg_sessions), \
-             patch.object(service, "_schedule_background_notification", return_value=False):
+        with _patch_service_db(pg_sessions):
             return service.confirm_appointment(request_id, confirmed_at, staff_id)
 
     with ThreadPoolExecutor(max_workers=2) as pool:
