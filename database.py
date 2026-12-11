@@ -86,9 +86,19 @@ SessionLocal = scoped_session(
 
 
 def init_db():
-    """Create all tables and default clinic/staff if not exists."""
-    Base.metadata.create_all(bind=engine)
-    logger.info("✅ Database tables created successfully.")
+    """Apply versioned schema migrations, then ensure the default clinic/owner."""
+    from alembic import command
+    from alembic.config import Config
+    from pathlib import Path
+
+    migration_config = Config(str(Path(__file__).resolve().parent / "alembic.ini"))
+    # Reuse the application's configured engine/connection. This avoids opening
+    # a second pool and guarantees migrations target the same database.
+    with engine.begin() as connection:
+        migration_config.attributes["connection"] = connection
+        command.upgrade(migration_config, "head")
+
+    logger.info("Database migrations applied successfully.")
     create_default_clinic()
 
 
