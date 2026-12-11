@@ -478,3 +478,52 @@ def test_cancel_command_rejects_missing_or_invalid_appointment_id():
         session.assert_not_called()
         cancel.assert_not_called()
         message.reply_text.assert_awaited_once()
+
+
+
+def test_reschedule_rejects_staff_from_another_clinic():
+    from datetime import datetime, timedelta
+    from appointment_engine import reschedule_appointment
+    from models import Appointment, Staff
+
+    appt = MagicMock(id=15, clinic_id=7, status="scheduled", patient_id=40)
+    db = MagicMock()
+    appt_query = MagicMock()
+    appt_query.filter_by.return_value.with_for_update.return_value.first.return_value = appt
+    staff_query = MagicMock()
+    staff_query.filter.return_value.first.return_value = None
+    db.query.side_effect = lambda model: {
+        Appointment: appt_query,
+        Staff: staff_query,
+    }[model]
+    with patch("appointment_engine.SessionLocal", return_value=db):
+        assert reschedule_appointment(15, datetime.utcnow() + timedelta(days=2), 99, 7) is False
+    db.commit.assert_not_called()
+
+
+def test_reschedule_rejects_non_future_date():
+    from datetime import datetime, timedelta
+    from appointment_engine import reschedule_appointment
+    with patch("appointment_engine.SessionLocal") as session:
+        assert reschedule_appointment(15, datetime.utcnow() - timedelta(days=1), 99, 7) is False
+    session.assert_not_called()
+
+
+def test_reschedule_command_requires_staff_identity():
+    import asyncio
+    from unittest.mock import AsyncMock, MagicMock
+    from bot import reschedule_appointment_command
+
+    message = MagicMock()
+    message.reply_text = AsyncMock()
+    update = MagicMock(effective_user=MagicMock(id=555), effective_message=message)
+    context = MagicMock(args=["15", "2027-01-20", "14:30"])
+    db = MagicMock()
+    db.query.return_value.filter.return_value.first.return_value = None
+    with patch("bot.get_user_role", return_value="doctor"), \
+         patch("bot.get_user_clinic_id", return_value=7), \
+         patch("bot.SessionLocal", return_value=db), \
+         patch("bot.reschedule_appointment") as reschedule:
+        asyncio.run(reschedule_appointment_command(update, context))
+    reschedule.assert_not_called()
+    message.reply_text.assert_awaited_once()
