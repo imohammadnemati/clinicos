@@ -104,7 +104,10 @@ async def security_and_auth_middleware(request, handler):
             response = web.json_response({"error": "internal_error"}, status=500)
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["Referrer-Policy"] = "no-referrer"
-    response.headers["X-Frame-Options"] = "DENY"
+    if request.path != "/connect-bot":
+        response.headers["X-Frame-Options"] = "DENY"
+    else:
+        response.headers["Content-Security-Policy"] = "default-src 'self'; script-src 'self' https://telegram.org 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors https://web.telegram.org https://*.telegram.org https://telegram.org"
     response.headers["Cache-Control"] = "no-store"
     return response
 
@@ -218,11 +221,19 @@ async def connect_clinic_bot(request):
         db.close()
 
 
+async def dashboard_page(_request):
+    return web.FileResponse(ROOT / "staff_dashboard.html", headers={"Cache-Control": "no-store"})
+
+
+async def connect_bot_page(_request):
+    return web.FileResponse(ROOT / "connect_bot.html", headers={"Cache-Control": "no-store"})
+
+
 def create_app():
     app = web.Application(middlewares=[security_and_auth_middleware], client_max_size=16 * 1024)
     app.router.add_get("/health", health)
-    app.router.add_get("/", lambda _request: web.FileResponse(ROOT / "staff_dashboard.html"))
-    app.router.add_get("/connect-bot", lambda _request: web.FileResponse(ROOT / "connect_bot.html", headers={"Cache-Control": "no-store"}))
+    app.router.add_get("/", dashboard_page)
+    app.router.add_get("/connect-bot", connect_bot_page)
     app.router.add_get("/api/v1/dashboard", dashboard)
     app.router.add_post("/api/v1/platform/clinics/{clinic_id}/bot", connect_clinic_bot)
     app.router.add_get("/api/v1/followups", followups)
