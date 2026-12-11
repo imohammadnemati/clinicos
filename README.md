@@ -82,13 +82,13 @@ python -m pytest -q
 
 The active workflow is `.github/workflows/ci.yml`. It runs on pull requests targeting `main` and pushes to `main`, using Python 3.11 and PostgreSQL 18. It installs dependencies, runs `pip check`, compiles Python modules, and executes the full test suite.
 
-Latest recorded verification for this remediation branch:
+Recorded verification:
 
-- GitHub Actions: **67 passed**, 1 non-blocking Python deprecation warning; no skipped tests.
-- Railway staging test runner: **67 passed**, 1 non-blocking warning.
-- Staging initialization with the configured owner variable completed successfully.
-- Separate smoke checks verified Telegram Bot API `getMe` and live Gemini generation; no patient or staff messages were sent.
-- PostgreSQL integration tests use a unique temporary schema per test and clean it up after execution. Coverage includes appointment lifecycle, tenant isolation, reminder delivery, no-show handling, and concurrent appointment/reminder operations.
+- Phase 1 remediation baseline: GitHub Actions and the isolated Railway staging test runner each reported **67 passed**, with one non-blocking warning.
+- Current Follow-up Engine + FAQ Intelligence + Secretary Copilot branch: GitHub Actions run #98 passed **77 tests**, with one non-blocking Python deprecation warning.
+- The latest CI run includes Python dependency checks, module compilation, SQLite migration/FAQ tests, and PostgreSQL integration tests using isolated temporary schemas.
+- Earlier staging smoke checks verified Telegram Bot API `getMe` and live Gemini generation; no patient or staff messages were sent.
+- CI and historical staging results are regression evidence, not production certification.
 
 ## Deployment notes and remaining production work
 
