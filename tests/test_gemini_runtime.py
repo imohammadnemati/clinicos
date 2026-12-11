@@ -68,3 +68,47 @@ async def test_gemini_provider_rejects_empty_response():
 def test_gemini_provider_requires_api_key_without_injected_client():
     with pytest.raises(RuntimeError, match="GEMINI_API_KEY"):
         GeminiProvider(api_key="")
+
+
+@pytest.mark.asyncio
+async def test_gemini_provider_closes_injected_async_client():
+    client = FakeClient()
+    provider = GeminiProvider(api_key="test-key", client=client)
+
+    await provider.aclose()
+
+    assert client.closed is True
+
+
+@pytest.mark.asyncio
+async def test_gemini_provider_closes_both_owned_sdk_clients(monkeypatch):
+    class OwnedAsyncClient:
+        def __init__(self):
+            self.models = FakeModels(response=FakeResponse())
+            self.closed = False
+
+        async def aclose(self):
+            self.closed = True
+
+    class OwnedSyncClient:
+        def __init__(self, api_key):
+            self.api_key = api_key
+            self.aio = OwnedAsyncClient()
+            self.closed = False
+
+        def close(self):
+            self.closed = True
+
+    created = {}
+
+    def fake_client_factory(api_key):
+        created["client"] = OwnedSyncClient(api_key)
+        return created["client"]
+
+    monkeypatch.setattr("llm.providers.gemini_provider.genai.Client", fake_client_factory)
+    provider = GeminiProvider(api_key="test-key")
+
+    await provider.aclose()
+
+    assert created["client"].aio.closed is True
+    assert created["client"].closed is True
