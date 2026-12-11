@@ -86,20 +86,26 @@ def find_patient_by_alias(
                 Patient.clinic_id == clinic_id,
             )
         )
+        # Use explicit mapped columns: filter_by() becomes ambiguous after a join
+        # and can bind to Patient instead of PatientAlias in SQLAlchemy.
         if phone:
-            patient_id = _unique_patient_id(query.filter_by(phone=phone))
+            patient_id = _unique_patient_id(query.filter(PatientAlias.phone == phone))
             if patient_id is not None:
                 return patient_id
         if external_user_id:
-            patient_id = _unique_patient_id(query.filter_by(external_user_id=external_user_id))
+            patient_id = _unique_patient_id(
+                query.filter(PatientAlias.external_user_id == external_user_id)
+            )
             if patient_id is not None:
                 return patient_id
         if username:
-            patient_id = _unique_patient_id(query.filter_by(username=username))
+            patient_id = _unique_patient_id(query.filter(PatientAlias.username == username))
             if patient_id is not None:
                 return patient_id
         if display_name:
-            patient_id = _unique_patient_id(query.filter_by(display_name=display_name))
+            patient_id = _unique_patient_id(
+                query.filter(PatientAlias.display_name == display_name)
+            )
             if patient_id is not None:
                 return patient_id
         return None
@@ -123,11 +129,13 @@ def find_patient_by_any_platform(
             .filter(Patient.clinic_id == clinic_id)
         )
         if phone:
-            patient_id = _unique_patient_id(query.filter_by(phone=phone))
+            patient_id = _unique_patient_id(query.filter(PatientAlias.phone == phone))
             if patient_id is not None:
                 return patient_id
         if external_user_id:
-            patient_id = _unique_patient_id(query.filter_by(external_user_id=external_user_id))
+            patient_id = _unique_patient_id(
+                query.filter(PatientAlias.external_user_id == external_user_id)
+            )
             if patient_id is not None:
                 return patient_id
         return None
