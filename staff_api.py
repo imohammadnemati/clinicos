@@ -44,7 +44,7 @@ def validate_telegram_init_data(init_data: str, bot_token: str, now=None) -> dic
     if len(received_hash) != 64:
         raise AuthenticationError("Invalid Telegram signature")
     check = "\n".join(f"{key}={value}" for key, value in sorted(values.items()))
-    secret = hmac.new(b"WebAppData", bot_token.encode("utf-8"), hashlib.sha256).digest()
+    secret = hmac.new(bot_token.encode("utf-8"), b"WebAppData", hashlib.sha256).digest()
     expected = hmac.new(secret, check.encode("utf-8"), hashlib.sha256).hexdigest()
     if not hmac.compare_digest(expected, received_hash):
         raise AuthenticationError("Invalid Telegram signature")
