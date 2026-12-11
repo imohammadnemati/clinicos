@@ -8,8 +8,23 @@ jobs:
   tests:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: clinicos_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d clinicos_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
     env:
-      DATABASE_URL: "sqlite:///:memory:"
+      DATABASE_URL: "postgresql+psycopg2://postgres:postgres@localhost:5432/clinicos_test"
+      TEST_DATABASE_URL: "postgresql+psycopg2://postgres:postgres@localhost:5432/clinicos_test"
       BOT_TOKEN: "test-token"
       PDF_REPORT_ENABLED: "false"
       OWNER_TELEGRAM_ID: "0"
