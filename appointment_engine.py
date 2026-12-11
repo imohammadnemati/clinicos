@@ -69,11 +69,23 @@ def create_appointment_request(lead_id: int, suggested_date: datetime, notes: Op
     Create an appointment request linked to a lead.
     Returns request_id if successful, None otherwise.
     """
+    if not _is_future_date(suggested_date):
+        logger.warning("Appointment request date must be in the future.")
+        return None
+
     db = SessionLocal()
     try:
         lead = db.query(Lead).filter_by(id=lead_id).first()
         if not lead or not lead.clinic_id:
-            logger.error(f"Lead {lead_id} not found")
+            logger.error("Lead %s not found or has no clinic.", lead_id)
+            return None
+
+        patient = db.query(Patient).filter(
+            Patient.id == lead.patient_id,
+            Patient.clinic_id == lead.clinic_id,
+        ).first()
+        if not patient:
+            logger.error("Appointment request denied: patient/clinic mismatch for lead %s.", lead_id)
             return None
 
         # Check for pending request already
