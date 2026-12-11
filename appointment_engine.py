@@ -280,41 +280,62 @@ async def send_reminders():
             hours_left = int((appt.appointment_date - now).total_seconds() / 3600)
             date_str = appt.appointment_date.strftime("%Y/%m/%d %H:%M")
             message = f"🔔 *Appointment Reminder*\n\nService: {appt.service}\nDate & Time: {date_str}\n⏰ In {hours_left} hours"
-            await send_telegram_message(int(alias.external_user_id), message)
-            appt.reminder_sent = True
-            sent += 1
-            await asyncio.sleep(0.5)
-    db.commit()
-    db.close()
+            delivered = await send_telegram_message(int(alias.external_user_id), message)
+            if delivered:
+                appt.reminder_sent = True
+                sent += 1
+                await asyncio.sleep(0.5)
+            else:
+                logger.warning("Reminder delivery failed for appointment %s; it remains eligible for retry.", appt.id)
+    try:
+        db.commit()
+    except Exception:
+        db.rollback()
+        logger.exception("Failed to persist appointment reminder delivery states.")
+        raise
+    finally:
+        db.close()
     logger.info(f"Sent {sent} reminders.")
 
 async def check_no_shows():
     """Mark appointments as no‑show if they passed without completion."""
     logger.info("Checking no‑shows...")
     db = SessionLocal()
-    now = datetime.utcnow()
-    check_time = now - timedelta(hours=2)
+    try:
+        now = datetime.utcnow()
+        check_time = now - timedelta(hours=2)
+        past_appointments = db.query(Appointment).filter(
+            Appointment.status == APPOINTMENT_SCHEDULED,
+            Appointment.appointment_date <= check_time,
+            Appointment.no_show == False
+        ).all()
 
-    past_appointments = db.query(Appointment).filter(
-        Appointment.status == APPOINTMENT_SCHEDULED,
-        Appointment.appointment_date <= check_time,
-        Appointment.no_show == False
-    ).all()
-
-    for appt in past_appointments:
-        appt.status = APPOINTMENT_NO_SHOW
-        appt.no_show = True
-        lead = db.query(Lead).filter(
-            Lead.id == appt.lead_id,
-            Lead.clinic_id == appt.clinic_id,
-        ).first()
-        if lead:
-            lead.pipeline_stage = "no_show"
-            ph = PipelineHistory(lead_id=lead.id, stage="no_show", changed_at=datetime.utcnow())
-            db.add(ph)
-    db.commit()
-    db.close()
-    logger.info(f"Marked {len(past_appointments)} no‑shows.")
+        for appt in past_appointments:
+            patient = db.query(Patient).filter(
+                Patient.id == appt.patient_id,
+                Patient.clinic_id == appt.clinic_id,
+            ).first()
+            if not patient:
+                logger.error("Skipping no-show transition for appointment %s: patient tenant mismatch.", appt.id)
+                continue
+            appt.status = APPOINTMENT_NO_SHOW
+            appt.no_show = True
+            lead = db.query(Lead).filter(
+                Lead.id == appt.lead_id,
+                Lead.clinic_id == appt.clinic_id,
+            ).first()
+            if lead:
+                lead.pipeline_stage = "no_show"
+                ph = PipelineHistory(lead_id=lead.id, stage="no_show", changed_at=datetime.utcnow())
+                db.add(ph)
+        db.commit()
+        logger.info("Marked %s no-shows.", len(past_appointments))
+    except Exception:
+        db.rollback()
+        logger.exception("No-show processing failed.")
+        raise
+    finally:
+        db.close()
 
 # ========== Internal Notification Helpers ==========
 async def _notify_staff_of_request(clinic_id: int, request_id: int):
