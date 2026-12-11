@@ -24,7 +24,7 @@ from telegram.ext import (
 from config import BOT_TOKEN, OWNER_TELEGRAM_ID, GEMINI_API_KEY, WEBAPP_URL
 from database import SessionLocal, init_db
 from models import (
-    Clinic, Staff, Patient, PatientAlias, Lead, Appointment,
+    Clinic, Staff, Patient, PatientAlias, Lead, Appointment, PlatformUser,
     AppointmentRequest, PipelineHistory, EscalationLog, RawMessage,
     ClinicPersona, ClinicWorkingHours, FollowupWindow, ServicePrice
 )
@@ -36,6 +36,7 @@ from followup_engine import list_followups, cancel_followup
 from faq_engine import list_faq_items, approve_faq, reject_faq
 from secretary_copilot import get_secretary_briefing
 from weekly_report import build_weekly_report
+from platform_bot import PLATFORM_CLINICS_BUTTON, platform_clinics_command, register_platform_handlers
 from i18n import get_text
 
 # Import role utilities
@@ -140,7 +141,7 @@ def set_user_language(user_id: int, lang: str, db, clinic_id: Optional[int] = No
 
     return False
 
-def get_main_keyboard(role: str, lang: str = "fa"):
+def get_main_keyboard(role: str, lang: str = "fa", platform_owner: bool = False):
     """Return dynamic keyboard with translated labels, including language change button."""
     if role == 'owner':
         buttons = [
@@ -166,6 +167,9 @@ def get_main_keyboard(role: str, lang: str = "fa"):
             [get_text("btn_human_receptionist", lang), get_text("btn_my_appointments", lang)]
         ]
     
+    if platform_owner:
+        buttons.append([PLATFORM_CLINICS_BUTTON])
+
     # Add Facial Analysis button for all roles (with role-appropriate label)
     buttons.append([get_text("btn_facial_analysis", lang)])
     
@@ -277,7 +281,12 @@ async def language_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def send_main_menu(update: Update, context: ContextTypes.DEFAULT_TYPE,
                          role: str, clinic_id: int, db, user_id: int, lang: str = "fa"):
     text = format_dashboard(role, clinic_id, db, user_id, lang)
-    keyboard = get_main_keyboard(role, lang)
+    is_platform_owner = db.query(PlatformUser).filter(
+        PlatformUser.telegram_id == user_id,
+        PlatformUser.role == "platform_owner",
+        PlatformUser.status == "active",
+    ).first() is not None
+    keyboard = get_main_keyboard(role, lang, platform_owner=is_platform_owner)
     await update.effective_message.reply_text(
         text, parse_mode='Markdown', reply_markup=keyboard
     )
@@ -449,7 +458,9 @@ async def main_menu_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         btn_ask = get_text("btn_ask_clinic", lang)
         btn_facial = get_text("btn_facial_analysis", lang)
 
-        if text in (btn_dashboard, btn_home):
+        if text == PLATFORM_CLINICS_BUTTON:
+            await platform_clinics_command(update, context)
+        elif text in (btn_dashboard, btn_home):
             await send_main_menu(update, context, role, clinic_id, db, user_id, lang)
         elif text == btn_book:
             await start_appointment_booking(update, context, clinic_id, lang)
@@ -1563,6 +1574,7 @@ def main():
     app.add_handler(CommandHandler("secretary_briefing", secretary_briefing_command))
     app.add_handler(CommandHandler("weekly_report", weekly_report_command))
     app.add_handler(CommandHandler("staff_app", staff_app_command))
+    register_platform_handlers(app)
     app.add_handler(CallbackQueryHandler(language_callback, pattern='^lang_'))
     app.add_handler(ConversationHandler(
         entry_points=[CallbackQueryHandler(staff_menu_callback, pattern='^staff_add_')],
