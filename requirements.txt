@@ -17,7 +17,7 @@ alembic==1.13.0
 redis==5.0.1
 
 # Official Google Gen AI SDK (Gemini only)
-google-genai>=2.28.0,<3.0.0
+google-genai>=2.28.0,<4.0.0
 
 # ============================================================
 # Facial Analysis & Computer Vision
