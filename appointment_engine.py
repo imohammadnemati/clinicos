@@ -75,20 +75,18 @@ def _schedule_background_notification(coro, operation: str) -> bool:
         return False
 
 def _get_existing_appointment(
-    clinic_id: int, patient_id: int, appointment_date: datetime
+    db,
+    clinic_id: int,
+    patient_id: int,
+    appointment_date: datetime,
 ) -> Optional[Appointment]:
-    """Prevent duplicate appointments inside the supplied clinic."""
-    db = SessionLocal()
-    try:
-        existing = db.query(Appointment).filter(
-            Appointment.clinic_id == clinic_id,
-            Appointment.patient_id == patient_id,
-            Appointment.appointment_date == appointment_date,
-            Appointment.status.in_([APPOINTMENT_SCHEDULED, APPOINTMENT_COMPLETED])
-        ).first()
-        return existing
-    finally:
-        db.close()
+    """Check duplicates inside the caller's transaction and clinic."""
+    return db.query(Appointment).filter(
+        Appointment.clinic_id == clinic_id,
+        Appointment.patient_id == patient_id,
+        Appointment.appointment_date == appointment_date,
+        Appointment.status.in_([APPOINTMENT_SCHEDULED, APPOINTMENT_COMPLETED])
+    ).first()
 
 # ========== Core Functions ==========
 def create_appointment_request(lead_id: int, suggested_date: datetime, notes: Optional[str] = None) -> Optional[int]:
@@ -181,16 +179,18 @@ def confirm_appointment(request_id: int, confirmed_date: datetime, staff_id: int
             logger.error("Appointment confirmation denied: staff/clinic mismatch")
             return False
 
+        # Lock the patient row so concurrent confirmations for this patient
+        # serialize before checking/creating an appointment in this clinic.
         patient = db.query(Patient).filter(
             Patient.id == lead.patient_id,
             Patient.clinic_id == req.clinic_id,
-        ).first()
+        ).with_for_update().first()
         if not patient:
             logger.error("Appointment confirmation denied: patient/clinic mismatch")
             return False
 
         # Check duplicate
-        existing = _get_existing_appointment(req.clinic_id, lead.patient_id, confirmed_date)
+        existing = _get_existing_appointment(db, req.clinic_id, lead.patient_id, confirmed_date)
         if existing:
             logger.warning(f"Duplicate appointment for patient {lead.patient_id} on {confirmed_date}")
             return False
