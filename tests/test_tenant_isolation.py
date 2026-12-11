@@ -223,3 +223,26 @@ def test_non_owner_cannot_confirm_staff_creation():
     message.reply_text.assert_awaited_once()
     assert "new_staff_role" not in context.user_data
 
+def test_owner_account_cannot_be_removed_by_staff_callback():
+    import asyncio
+    from unittest.mock import AsyncMock, MagicMock
+    from bot import remove_staff_callback
+
+    query = MagicMock(data="remove_staff_99")
+    query.answer = AsyncMock()
+    query.edit_message_text = AsyncMock()
+    update = MagicMock(callback_query=query, effective_user=MagicMock(id=123))
+    context = MagicMock()
+    owner_record = MagicMock(id=99, telegram_id=456, role="owner", name="Clinic Owner")
+    db = MagicMock()
+    db.query.return_value.filter.return_value.first.return_value = owner_record
+
+    with patch("bot.get_user_role", return_value="owner"), \
+         patch("bot.get_user_clinic_id", return_value=7), \
+         patch("bot.SessionLocal", return_value=db):
+        asyncio.run(remove_staff_callback(update, context))
+
+    db.delete.assert_not_called()
+    db.commit.assert_not_called()
+    query.edit_message_text.assert_awaited_once()
+
