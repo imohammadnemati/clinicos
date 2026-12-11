@@ -154,17 +154,25 @@ async def recover_lost_leads():
                 skipped_count += 1
                 continue
 
-            # Find patient alias (telegram)
-            alias = db.query(PatientAlias).filter_by(
-                patient_id=lead.patient_id, platform='telegram'
+            # Verify tenant ownership before resolving any delivery address.
+            patient = db.query(Patient).filter(
+                Patient.id == lead.patient_id,
+                Patient.clinic_id == lead.clinic_id,
+            ).first()
+            if not patient:
+                logger.error("Skipping recovery for lead %s: patient tenant mismatch.", lead.id)
+                continue
+            alias = db.query(PatientAlias).join(
+                Patient, Patient.id == PatientAlias.patient_id
+            ).filter(
+                PatientAlias.patient_id == lead.patient_id,
+                PatientAlias.platform == 'telegram',
+                Patient.clinic_id == lead.clinic_id,
             ).first()
             if not alias or not alias.external_user_id:
                 logger.warning(f"No telegram alias for lead {lead.id}")
                 continue
-
-            # Get patient preferred language
-            patient = db.query(Patient).filter_by(id=lead.patient_id).first()
-            lang = patient.preferred_language if patient else 'fa'
+            lang = patient.preferred_language or 'fa'
 
             # Select template based on objection category
             objection = lead.objection_category or 'general'
@@ -201,16 +209,36 @@ async def recover_lost_leads():
 
 
 # ========== Manual Recovery (for admin commands) ==========
-async def recover_specific_lead(lead_id: int, custom_message: Optional[str] = None) -> bool:
-    """Manually trigger recovery for a specific lead (e.g., from admin panel)."""
+async def recover_specific_lead(
+    lead_id: int, clinic_id: int, custom_message: Optional[str] = None
+) -> bool:
+    """Manually trigger recovery for a lead within the explicitly authorized clinic."""
+    if clinic_id is None:
+        return False
     db = SessionLocal()
     try:
-        lead = db.query(Lead).filter_by(id=lead_id).first()
+        lead = db.query(Lead).filter(
+            Lead.id == lead_id,
+            Lead.clinic_id == clinic_id,
+        ).first()
         if not lead:
             logger.error(f"Lead {lead_id} not found")
             return False
 
-        alias = db.query(PatientAlias).filter_by(patient_id=lead.patient_id, platform='telegram').first()
+        patient = db.query(Patient).filter(
+            Patient.id == lead.patient_id,
+            Patient.clinic_id == lead.clinic_id,
+        ).first()
+        if not patient:
+            logger.error("Recovery refused for lead %s: patient tenant mismatch.", lead_id)
+            return False
+        alias = db.query(PatientAlias).join(
+            Patient, Patient.id == PatientAlias.patient_id
+        ).filter(
+            PatientAlias.patient_id == lead.patient_id,
+            PatientAlias.platform == 'telegram',
+            Patient.clinic_id == clinic_id,
+        ).first()
         if not alias or not alias.external_user_id:
             logger.error(f"No telegram alias for lead {lead_id}")
             return False
@@ -219,8 +247,7 @@ async def recover_specific_lead(lead_id: int, custom_message: Optional[str] = No
             message = custom_message
         else:
             objection = lead.objection_category or 'general'
-            patient = db.query(Patient).filter_by(id=lead.patient_id).first()
-            lang = patient.preferred_language if patient else 'fa'
+            lang = patient.preferred_language or 'fa'
             message = get_recovery_message_template(objection, lead.service, lang)
 
         success = await send_telegram_message(int(alias.external_user_id), message)
@@ -245,8 +272,11 @@ def get_leads_needing_recovery(clinic_id: int, days: int = 7) -> List[Dict]:
     now = datetime.utcnow()
     cutoff = now - timedelta(days=days)
     try:
-        leads = db.query(Lead, Patient).join(Patient).filter(
+        leads = db.query(Lead, Patient).join(
+            Patient, Patient.id == Lead.patient_id
+        ).filter(
             Lead.clinic_id == clinic_id,
+            Patient.clinic_id == clinic_id,
             Lead.pipeline_stage == 'new',
             Lead.recovery_attempts < MAX_RECOVERY_ATTEMPTS,
             Lead.created_at < cutoff
@@ -267,11 +297,16 @@ def get_leads_needing_recovery(clinic_id: int, days: int = 7) -> List[Dict]:
         db.close()
 
 
-def reset_recovery_attempts(lead_id: int) -> bool:
-    """Reset recovery attempts (e.g., if patient responded)."""
+def reset_recovery_attempts(lead_id: int, clinic_id: int) -> bool:
+    """Reset recovery attempts only inside the explicitly authorized clinic."""
+    if clinic_id is None:
+        return False
     db = SessionLocal()
     try:
-        lead = db.query(Lead).filter_by(id=lead_id).first()
+        lead = db.query(Lead).filter(
+            Lead.id == lead_id,
+            Lead.clinic_id == clinic_id,
+        ).first()
         if lead:
             lead.recovery_attempts = 0
             lead.pipeline_stage = 'new'

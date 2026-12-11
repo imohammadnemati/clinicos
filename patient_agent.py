@@ -1,9 +1,9 @@
 """
 ClinicOS – Patient Message Agent
 Core business logic: processes incoming patient messages, manages conversation state,
-patient memory, lead scoring, and invokes the LLM router for AI responses.
+patient memory, lead scoring, and invokes the internal AI service for AI responses.
 
-ONLY Gemini is used as the LLM provider.
+Google Gemini is the sole runtime AI provider.
 Automatically saves new Q&A pairs to KnowledgeItem for future use.
 """
 
@@ -14,17 +14,13 @@ import logging
 from datetime import datetime
 from typing import Optional
 
-from config import (
-    LEAD_THRESHOLD,
-    GEMINI_API_KEY,
-)
+from config import LEAD_THRESHOLD, GEMINI_API_KEY
 from database import SessionLocal
 from models import (
     Session as SessionModel,
     RawMessage,
     Event,
     Lead,
-    AppointmentRequest,
     PipelineHistory,
     KnowledgeItem,
     OutcomePattern,
@@ -41,13 +37,8 @@ from language_detector import detect_language
 from medical_safety import check_medical_risk
 from working_hours import can_auto_reply
 
-# Import the LLM router and its dependencies
-from llm.provider_router import ProviderRouter
-from llm.provider_manager import ProviderManager
-from llm.state_store import StateStore
-from llm.cost_manager import CostManager
-# Only Gemini provider is used
-from llm.providers.gemini_provider import GeminiProvider
+# Keep domain logic provider-agnostic; Gemini is injected behind this adapter.
+from llm.ai_service import GeminiAIService
 
 logger = logging.getLogger(__name__)
 
@@ -73,25 +64,19 @@ def ensure_facts_keys(facts: dict) -> dict:
             facts[key] = value
     return facts
 
-# ---------- Initialize LLM Router (once at module load) ----------
-_state_store = StateStore()
-_cost_manager = CostManager()
-
-# Build provider instances – ONLY Gemini
-providers = {}
+# ---------- Initialize the single Gemini application service ----------
+_ai_service = GeminiAIService(api_key=GEMINI_API_KEY)
+# Kept as a compatibility alias for handlers/facial_analysis.py; not a router.
+_router = _ai_service
 if GEMINI_API_KEY:
-    providers["gemini"] = GeminiProvider()
-    logger.info("✅ Gemini provider enabled")
+    logger.info("Google Gemini AI service enabled")
 else:
-    logger.critical("❌ GEMINI_API_KEY not set! No LLM available.")
+    logger.critical("GEMINI_API_KEY not set. AI generation is disabled.")
 
-_provider_manager = ProviderManager(
-    providers=providers,
-    state_store=_state_store,
-    cost_manager=_cost_manager,
-)
+async def shutdown_llm_provider() -> None:
+    """Close the shared Gemini SDK client during application shutdown."""
+    await _ai_service.aclose()
 
-_router = ProviderRouter(provider_manager=_provider_manager)
 
 # ---------- Prompts ----------
 FACTS_PROMPT = """
@@ -187,8 +172,13 @@ Cevabın:""",
 }
 
 # ---------- Helper Functions ----------
-async def get_conversation_history(session_id: int, db, limit: int = 6) -> str:
-    events = db.query(Event).filter(Event.session_id == session_id).order_by(Event.created_at.desc()).limit(limit).all()
+async def get_conversation_history(
+    session_id: int, db, clinic_id: int, limit: int = 6
+) -> str:
+    events = db.query(Event).filter(
+        Event.session_id == session_id,
+        Event.clinic_id == clinic_id,
+    ).order_by(Event.created_at.desc()).limit(limit).all()
     history_list = []
     for ev in reversed(events):
         if ev.extracted_question:
@@ -196,8 +186,21 @@ async def get_conversation_history(session_id: int, db, limit: int = 6) -> str:
     return "\n".join(history_list)
 
 
-async def update_conversation_state(session_id: int, service: str, intent: str, objection: str, db):
-    state = db.query(ConversationState).filter_by(session_id=session_id).first()
+async def update_conversation_state(
+    session_id: int, service: str, intent: str, objection: str, db, clinic_id: int
+):
+    # ConversationState is linked to Session rather than carrying clinic_id itself.
+    # Resolve the session inside the trusted clinic before reading/updating state.
+    session = db.query(SessionModel).filter(
+        SessionModel.id == session_id,
+        SessionModel.clinic_id == clinic_id,
+    ).first()
+    if not session:
+        raise ValueError("Session does not belong to the trusted clinic")
+
+    state = db.query(ConversationState).filter(
+        ConversationState.session_id == session.id,
+    ).first()
     if not state:
         state = ConversationState(session_id=session_id)
         db.add(state)
@@ -250,6 +253,8 @@ async def generate_reply(clinic_id: int, question: str, patient_id: int, lang: s
         knowledge = db.query(KnowledgeItem).filter(
             KnowledgeItem.clinic_id == clinic_id,
             KnowledgeItem.effective_date <= datetime.utcnow(),
+            KnowledgeItem.approved_by.isnot(None),
+            (KnowledgeItem.expires_at.is_(None) | (KnowledgeItem.expires_at > datetime.utcnow())),
         ).order_by(KnowledgeItem.version.desc()).all()
         for k in knowledge:
             if k.question_text and k.question_text in question:
@@ -284,6 +289,14 @@ async def process_patient_message(
     db=None,
     lang: Optional[str] = None,
 ):
+    if clinic_id is None:
+        logger.error("Refusing to process patient message without a trusted clinic_id")
+        if update and getattr(update, "message", None):
+            await update.message.reply_text(
+                "در حال حاضر امکان پردازش پیام وجود ندارد. لطفاً با کلینیک تماس بگیرید."
+            )
+        return
+
     if db is None:
         db = SessionLocal()
     try:
@@ -298,12 +311,28 @@ async def process_patient_message(
         patient_id = get_or_create_patient(
             clinic_id, platform, external_user_id, user.username, user.full_name, raw_text
         )
-        patient = db.query(Patient).filter_by(id=patient_id).first()
-        if patient:
-            patient.preferred_language = lang
-            patient.last_seen = datetime.utcnow()
+        patient = db.query(Patient).filter(
+            Patient.id == patient_id,
+            Patient.clinic_id == clinic_id,
+        ).first()
+        if not patient:
+            # Identity resolution must never be allowed to continue with an
+            # unknown or cross-tenant patient identifier.
+            db.rollback()
+            logger.error(
+                "Refusing patient message: resolved patient %s is not in clinic %s",
+                patient_id,
+                clinic_id,
+            )
+            await update.message.reply_text(
+                "امکان شناسایی امن پرونده شما وجود ندارد. لطفاً با کلینیک تماس بگیرید."
+            )
+            return
+
+        patient.preferred_language = lang
+        patient.last_seen = datetime.utcnow()
         session_id = get_or_create_session(clinic_id, patient_id)
-        update_session_activity(session_id)
+        update_session_activity(session_id, clinic_id=clinic_id)
 
         # Medical safety (keyword-based only)
         is_risk, risk_level = await check_medical_risk(raw_text)
@@ -359,8 +388,16 @@ async def process_patient_message(
         db.flush()
 
         # Get conversation context
-        conversation_history = await get_conversation_history(session_id, db, limit=6)
-        prev_state = db.query(ConversationState).filter_by(session_id=session_id).first()
+        conversation_history = await get_conversation_history(
+            session_id, db, clinic_id=clinic_id, limit=6
+        )
+        prev_state = db.query(ConversationState).join(
+            SessionModel,
+            ConversationState.session_id == SessionModel.id,
+        ).filter(
+            ConversationState.session_id == session_id,
+            SessionModel.clinic_id == clinic_id,
+        ).first()
         context_str = ""
         if prev_state and prev_state.current_goal:
             context_str = f"User previously asked about {prev_state.current_goal}. "
@@ -377,34 +414,44 @@ async def process_patient_message(
         facts_json = re.sub(r"```json\n?|```", "", facts_json.strip())
         try:
             facts = json.loads(facts_json)
-        except json.JSONDecodeError:
-            facts = {
-                "intent": "inquiry",
-                "service": "none",
-                "price_interest": False,
-                "urgency": "low",
-                "appointment_request": False,
-                "objection_category": "none",
-                "extracted_question": raw_text,
-                "requires_human": False,
-                "fear_level": None,
-                "trust_level": None,
-                "price_sensitivity": None,
-                "important_memory": None,
-            }
+        except (json.JSONDecodeError, TypeError):
+            facts = {}
 
-        # Ensure all keys exist
+        # Treat model output as untrusted input. Never allow a valid JSON list,
+        # scalar, or malformed object to enter downstream business logic.
+        if not isinstance(facts, dict):
+            facts = {}
         facts = ensure_facts_keys(facts)
+        if not isinstance(facts.get("extracted_question"), str):
+            facts["extracted_question"] = raw_text
+        facts["extracted_question"] = facts["extracted_question"][:2000]
+        if not isinstance(facts.get("important_memory"), dict):
+            facts["important_memory"] = None
+        for score_key in ("fear_level", "trust_level", "price_sensitivity"):
+            value = facts.get(score_key)
+            if value is not None:
+                try:
+                    facts[score_key] = max(0, min(10, int(value)))
+                except (TypeError, ValueError):
+                    facts[score_key] = None
 
         if facts.get("service") in ["none", None] and prev_state and prev_state.current_goal:
             facts["service"] = prev_state.current_goal
 
         await update_conversation_state(
-            session_id, facts.get("service"), facts.get("intent"), facts.get("objection_category"), db
+            session_id,
+            facts.get("service"),
+            facts.get("intent"),
+            facts.get("objection_category"),
+            db,
+            clinic_id=clinic_id,
         )
 
         if facts.get("requires_human"):
-            db.query(SessionModel).filter_by(id=session_id).update({"requires_human": True})
+            db.query(SessionModel).filter(
+                SessionModel.id == session_id,
+                SessionModel.clinic_id == clinic_id,
+            ).update({"requires_human": True})
             db.commit()
             human_msg = {
                 "fa": "درخواست شما به منشی منتقل شد. لطفاً صبر کنید.",
@@ -432,17 +479,23 @@ async def process_patient_message(
 
         if facts.get("important_memory") and isinstance(facts["important_memory"], dict):
             mem = facts["important_memory"]
-            memory = PatientMemory(
-                patient_id=patient_id,
-                memory_type=mem.get("type", "other"),
-                memory_text=mem.get("text", ""),
-                importance_score=mem.get("importance", 5),
-                mention_count=1,
-                confidence=0.8,
-                source="llm",
-                created_at=datetime.utcnow(),
-            )
-            db.add(memory)
+            memory_text = mem.get("text")
+            if isinstance(memory_text, str) and memory_text.strip():
+                try:
+                    importance = max(1, min(10, int(mem.get("importance", 5))))
+                except (TypeError, ValueError):
+                    importance = 5
+                memory = PatientMemory(
+                    patient_id=patient_id,
+                    memory_type=str(mem.get("type") or "other")[:50],
+                    memory_text=memory_text.strip()[:1000],
+                    importance_score=importance,
+                    mention_count=1,
+                    confidence=0.8,
+                    source="llm",
+                    created_at=datetime.utcnow(),
+                )
+                db.add(memory)
 
         # Lead score
         lead_score = calculate_lead_score(
@@ -471,7 +524,11 @@ async def process_patient_message(
         db.flush()
 
         if lead_score >= LEAD_THRESHOLD:
-            existing_lead = db.query(Lead).filter_by(patient_id=patient_id, pipeline_stage="new").first()
+            existing_lead = db.query(Lead).filter(
+                Lead.patient_id == patient_id,
+                Lead.clinic_id == clinic_id,
+                Lead.pipeline_stage == "new",
+            ).first()
             if not existing_lead:
                 lead = Lead(
                     clinic_id=clinic_id,
@@ -486,15 +543,8 @@ async def process_patient_message(
                 db.add(lead)
                 db.flush()
                 db.add(PipelineHistory(lead_id=lead.id, stage="new"))
-                if facts.get("appointment_request"):
-                    db.add(
-                        AppointmentRequest(
-                            clinic_id=clinic_id,
-                            lead_id=lead.id,
-                            suggested_date=datetime.utcnow(),
-                            status="pending",
-                        )
-                    )
+                # Appointment scheduling is handled by the explicit booking flow,
+                # which must collect and validate a real future date.
 
         # Generate reply
         answer = await generate_reply(

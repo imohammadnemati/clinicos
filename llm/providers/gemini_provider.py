@@ -1,56 +1,78 @@
 """
-Gemini Provider – Google's Gemini API.
-Uses the official google-generativeai library.
-Uses centralized model configuration from config.py.
-"""
+Google Gemini adapter.
 
-import asyncio
+The application depends on this provider through the internal BaseLLMProvider
+interface. No other provider is configured or used as a fallback.
+"""
 import logging
 from typing import Optional
 
-import google.generativeai as genai
+from google import genai
+from google.genai import types
+
 from .base_provider import BaseLLMProvider
-from config import GEMINI_API_KEY, PROVIDER_MODELS, GEMINI_MAX_TOKENS
+from config import GEMINI_API_KEY, GEMINI_MODEL, GEMINI_MAX_TOKENS, GEMINI_TEMPERATURE
 
 logger = logging.getLogger(__name__)
 
 
 class GeminiProvider(BaseLLMProvider):
-    def __init__(self, api_key: Optional[str] = None):
-        self.api_key = api_key or GEMINI_API_KEY
-        genai.configure(api_key=self.api_key)
-        # Read model from centralized config
-        self.model_name = PROVIDER_MODELS.get("gemini", "gemini-1.5-pro")
-        self.model = genai.GenerativeModel(self.model_name)
-        # Default max tokens from config
+    """Single-provider Gemini adapter with an async SDK client."""
+
+    def __init__(self, api_key: Optional[str] = None, client=None):
+        self.api_key = (api_key if api_key is not None else GEMINI_API_KEY).strip()
+        if client is None and not self.api_key:
+            raise RuntimeError("GEMINI_API_KEY is required; AI generation is disabled.")
+
+        # Keep the owning sync SDK client: the SDK documents that closing its
+        # async client does not close the sync client's own resources.
+        self._sdk_client = None
+        if client is None:
+            self._sdk_client = genai.Client(api_key=self.api_key)
+            self.client = self._sdk_client.aio
+        else:
+            self.client = client
+
+        self.model_name = GEMINI_MODEL
+        if not self.model_name:
+            raise RuntimeError("GEMINI_MODEL must be a non-empty model identifier.")
         self.default_max_tokens = GEMINI_MAX_TOKENS
 
-    async def generate(self, prompt: str, **kwargs) -> str:
-        temperature = kwargs.get("temperature", 0.7)
+    async def generate(self, prompt: str, task: str = "conversation", **kwargs) -> str:
+        if not isinstance(prompt, str) or not prompt.strip():
+            raise ValueError("Gemini prompt must be a non-empty string.")
+
+        # Task remains part of the internal abstraction. All tasks use the
+        # configured Gemini model; task never selects another provider.
+        temperature = kwargs.get("temperature", GEMINI_TEMPERATURE)
         max_tokens = kwargs.get("max_tokens", self.default_max_tokens)
-
-        generation_config = {
-            "temperature": temperature,
-            "max_output_tokens": max_tokens,
-        }
-
-        try:
-            response = await asyncio.to_thread(
-                self.model.generate_content,
-                prompt,
-                generation_config=generation_config
-            )
-            # Handle potential blocking or empty response
-            if not response.text:
-                raise Exception("Gemini returned empty response")
-            return response.text.strip()
-        except Exception as e:
-            logger.error(f"Gemini error: {e}")
-            raise
+        response = await self.client.models.generate_content(
+            model=self.model_name,
+            contents=prompt,
+            config=types.GenerateContentConfig(
+                temperature=temperature,
+                max_output_tokens=max_tokens,
+            ),
+        )
+        text = getattr(response, "text", None)
+        if not isinstance(text, str) or not text.strip():
+            raise RuntimeError(f"Gemini returned an empty response for task={task}.")
+        return text.strip()
 
     async def health_check(self) -> bool:
         try:
-            await self.generate("Test", max_tokens=1)
+            await self.generate("Reply with OK.", task="health_check", max_tokens=8)
             return True
         except Exception:
+            logger.exception("Gemini health check failed")
             return False
+
+    async def aclose(self) -> None:
+        """Close both async and owning sync SDK clients, when present."""
+        close_async = getattr(self.client, "aclose", None)
+        if close_async:
+            await close_async()
+
+        close_sync = getattr(self._sdk_client, "close", None)
+        if close_sync:
+            close_sync()

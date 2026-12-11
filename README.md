@@ -1,1 +1,86 @@
-# clinicos
+# Clinicos
+
+Telegram-first AI assistant for aesthetic clinics. The current repository state is a hardened Phase 1 remediation branch; it is not yet a production-certified release.
+
+## Implemented Phase 1 scope
+
+- Telegram patient intake and conversation handling
+- Clinic-scoped patient identity through platform aliases
+- Google Gemini as the sole runtime AI provider
+- Medical-risk escalation to clinic staff
+- Lead creation, scoring, and pipeline tracking
+- Clinic-scoped knowledge/FAQ reuse
+- Appointment request and staff confirmation workflow
+- Staff roles and clinic-aware working-hours behavior
+- Facial analysis using the MediaPipe Face Mesh API
+- Sanitized facial-analysis output and optional PDF reporting
+- Appointment concurrency protections and retry-safe reminders
+- Versioned Alembic migration baseline
+- PostgreSQL integration tests and GitHub Actions CI
+
+## Product scope still in progress
+
+The broader Clinicos vision is larger than the current Phase 1 implementation. The full Mini App, web/mobile clients, advanced reporting, A/B testing, complete follow-up automation, secretary copilot, FAQ intelligence, and the complete multi-agent workflow are not yet represented as finished features. Do not treat these roadmap items as implemented.
+
+## Runtime configuration
+
+Required environment variables:
+
+- `BOT_TOKEN`
+- `OWNER_TELEGRAM_ID`
+- `DATABASE_URL`
+- `GEMINI_API_KEY`
+
+Optional configuration includes:
+
+- `GEMINI_MODEL` (default: `gemini-3.8-flash`)
+- `GEMINI_MAX_TOKENS`
+- `GEMINI_TEMPERATURE`
+- `REDIS_URL`
+- `PDF_REPORT_ENABLED`
+- `TEST_DATABASE_URL` (dedicated PostgreSQL URL for database integration tests)
+
+Google Gemini is the only permitted runtime provider. The internal AI service abstraction is retained, with no alternate-provider routing or fallback. A missing Gemini API key disables AI initialization; configure the key before enabling AI features.
+
+## Database migrations
+
+Alembic owns schema evolution. Application initialization runs `alembic upgrade head`; it does not use `Base.metadata.create_all` as a production schema migration strategy.
+
+The initial baseline supports clean database bootstrap and safely stamps an existing legacy schema without dropping or rewriting its existing data. Every future schema change must be delivered as an explicit forward migration. Before applying migrations to any production database, take and verify a restorable backup and review the migration against that exact schema.
+
+## Local verification
+
+Install dependencies and run:
+
+```bash
+python -m pip install -r requirements.txt
+python -m pip check
+python -m compileall -q .
+python -m pytest -q
+```
+
+## Continuous integration
+
+The active workflow is `.github/workflows/ci.yml`. It runs on pull requests targeting `main` and pushes to `main`, using Python 3.11 and PostgreSQL 18. It installs dependencies, runs `pip check`, compiles Python modules, and executes the full test suite.
+
+Latest recorded verification for this remediation branch:
+
+- GitHub Actions: **67 passed**, 1 non-blocking Python deprecation warning; no skipped tests.
+- Railway staging test runner: **67 passed**, 1 non-blocking warning.
+- Staging initialization with the configured owner variable completed successfully.
+- Separate smoke checks verified Telegram Bot API `getMe` and live Gemini generation; no patient or staff messages were sent.
+- PostgreSQL integration tests use a unique temporary schema per test and clean it up after execution. Coverage includes appointment lifecycle, tenant isolation, reminder delivery, no-show handling, and concurrent appointment/reminder operations.
+
+## Deployment notes and remaining production work
+
+- The isolated Railway staging environment is separate from Production.
+- Production database migration has not been performed. Connect the intended production database, take a verified backup, inspect its current schema, and plan the migration before deployment.
+- Owner-command authorization still needs a controlled Telegram end-to-end test before starting the full bot.
+- Operational monitoring, backup/restore drills, and final deployment hardening remain outstanding.
+- CI and staging results are regression evidence, not production certification.
+
+## Safety and tenancy
+
+Patient identity and data access must remain scoped to a trusted clinic context. Cross-clinic identity resolution and appointment operations must fail closed. Facial-analysis output is sanitized before persistence or delivery; it is not a diagnosis and must not replace clinician review.
+
+Medical Safety > Privacy > Authorization > Platform Policy > Domain Truth > Approved Knowledge > AI Reasoning > Commercial Optimization.

@@ -4,7 +4,7 @@ SQLAlchemy setup, session management, and database initialization.
 Includes all models (including facial analysis models).
 """
 
-from sqlalchemy import create_engine, event
+from sqlalchemy import create_engine, event, text
 from sqlalchemy.orm import sessionmaker, scoped_session
 from sqlalchemy.pool import StaticPool, QueuePool
 from config import DATABASE_URL, DATABASE_POOL_SIZE, DATABASE_MAX_OVERFLOW, DATABASE_POOL_TIMEOUT, DATABASE_POOL_RECYCLE, DEBUG_MODE
@@ -86,9 +86,19 @@ SessionLocal = scoped_session(
 
 
 def init_db():
-    """Create all tables and default clinic/staff if not exists."""
-    Base.metadata.create_all(bind=engine)
-    logger.info("✅ Database tables created successfully.")
+    """Apply versioned schema migrations, then ensure the default clinic/owner."""
+    from alembic import command
+    from alembic.config import Config
+    from pathlib import Path
+
+    migration_config = Config(str(Path(__file__).resolve().parent / "alembic.ini"))
+    # Reuse the application's configured engine/connection. This avoids opening
+    # a second pool and guarantees migrations target the same database.
+    with engine.begin() as connection:
+        migration_config.attributes["connection"] = connection
+        command.upgrade(migration_config, "head")
+
+    logger.info("Database migrations applied successfully.")
     create_default_clinic()
 
 
@@ -159,7 +169,7 @@ def database_health_check() -> dict:
         import time
         start = time.time()
         with engine.connect() as conn:
-            conn.execute("SELECT 1")
+            conn.execute(text("SELECT 1"))
         latency = (time.time() - start) * 1000
         result["status"] = "healthy"
         result["latency_ms"] = round(latency, 2)
