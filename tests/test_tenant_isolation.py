@@ -547,7 +547,7 @@ def test_reschedule_commits_success_without_running_event_loop():
     staff_query = MagicMock()
     staff_query.filter.return_value.first.return_value = staff
     patient_query = MagicMock()
-    patient_query.filter.return_value.first.return_value = patient
+    patient_query.filter.return_value.with_for_update.return_value.first.return_value = patient
     db = MagicMock()
     appointment_queries = iter([appt_query, duplicate_query])
     db.query.side_effect = lambda model: (
@@ -580,7 +580,7 @@ def test_reschedule_rejects_duplicate_scheduled_appointment():
     staff_query = MagicMock()
     staff_query.filter.return_value.first.return_value = staff
     patient_query = MagicMock()
-    patient_query.filter.return_value.first.return_value = patient
+    patient_query.filter.return_value.with_for_update.return_value.first.return_value = patient
     db = MagicMock()
     appointment_queries = iter([appt_query, duplicate_query])
     db.query.side_effect = lambda model: (
@@ -632,7 +632,7 @@ def test_appointment_request_rejects_patient_from_another_clinic():
 
     lead = MagicMock(id=30, clinic_id=7, patient_id=40)
     lead_query = MagicMock()
-    lead_query.filter_by.return_value.first.return_value = lead
+    lead_query.filter_by.return_value.with_for_update.return_value.first.return_value = lead
     patient_query = MagicMock()
     patient_query.filter.return_value.first.return_value = None
     db = MagicMock()
@@ -661,7 +661,7 @@ def test_appointment_request_returns_existing_pending_request_idempotently():
     patient = MagicMock(id=40, clinic_id=7)
     existing = MagicMock(id=91)
     lead_query = MagicMock()
-    lead_query.filter_by.return_value.first.return_value = lead
+    lead_query.filter_by.return_value.with_for_update.return_value.first.return_value = lead
     patient_query = MagicMock()
     patient_query.filter.return_value.first.return_value = patient
     request_query = MagicMock()
@@ -692,7 +692,7 @@ def test_appointment_request_persists_before_best_effort_notification():
     lead = MagicMock(id=30, clinic_id=7, patient_id=40, pipeline_stage="new")
     patient = MagicMock(id=40, clinic_id=7)
     lead_query = MagicMock()
-    lead_query.filter_by.return_value.first.return_value = lead
+    lead_query.filter_by.return_value.with_for_update.return_value.first.return_value = lead
     patient_query = MagicMock()
     patient_query.filter.return_value.first.return_value = patient
     request_query = MagicMock()
