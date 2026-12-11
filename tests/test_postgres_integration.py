@@ -446,3 +446,98 @@ def test_postgres_concurrent_reschedules_for_same_patient_and_time_serialize(
     ).all()
     assert len(matching) == 1
     db.close()
+
+
+def test_followup_schedule_and_cancel_are_clinic_scoped(pg_sessions, clinic_data):
+    import followup_engine as service
+
+    with patch("followup_engine.SessionLocal", pg_sessions):
+        task_id = service.schedule_followup(
+            clinic_data["clinic_a"], clinic_data["patient"],
+            datetime.utcnow() - timedelta(minutes=1),
+            "یادآوری پیگیری نوبت",
+            lead_id=clinic_data["lead"],
+        )
+        assert task_id is not None
+        assert service.cancel_followup(task_id, clinic_data["clinic_b"]) is False
+        assert service.cancel_followup(task_id, clinic_data["clinic_a"]) is True
+
+    db = pg_sessions()
+    task = db.get(__import__("models").FollowupTask, task_id)
+    assert task.status == "cancelled"
+    db.close()
+
+
+def test_followup_delivery_requires_explicit_active_consent(pg_sessions, clinic_data):
+    import followup_engine as service
+    from models import DataConsent, FollowupTask
+
+    db = pg_sessions()
+    patient_id = clinic_data["patient"]
+    clinic_id = clinic_data["clinic_a"]
+    alias = PatientAlias(
+        patient_id=patient_id, platform="telegram",
+        external_user_id=str(710000000 + int(uuid.uuid4().int % 100000000)),
+    )
+    task = FollowupTask(
+        clinic_id=clinic_id, patient_id=patient_id,
+        due_at=datetime.utcnow() - timedelta(minutes=1),
+        message_text="یادآوری پیگیری",
+        status="pending", attempts=0,
+    )
+    db.add_all([alias, task])
+    db.commit()
+    task_id = task.id
+    db.close()
+
+    async def fake_send(*args, **kwargs):
+        raise AssertionError("A message must never be sent without explicit consent")
+
+    with patch("followup_engine.SessionLocal", pg_sessions), \\
+         patch("appointment_engine.send_telegram_message", side_effect=fake_send):
+        result = asyncio.run(service.process_due_followups())
+    assert result["cancelled"] == 1
+    assert result["sent"] == 0
+
+    db = pg_sessions()
+    assert db.get(FollowupTask, task_id).status == "cancelled"
+    db.close()
+
+
+def test_followup_delivery_sends_only_with_active_consent(pg_sessions, clinic_data):
+    import followup_engine as service
+    from models import DataConsent, FollowupTask
+
+    db = pg_sessions()
+    patient_id = clinic_data["patient"]
+    clinic_id = clinic_data["clinic_a"]
+    alias = PatientAlias(
+        patient_id=patient_id, platform="telegram",
+        external_user_id=str(720000000 + int(uuid.uuid4().int % 100000000)),
+    )
+    consent = DataConsent(patient_id=patient_id, consent_given=True)
+    task = FollowupTask(
+        clinic_id=clinic_id, patient_id=patient_id,
+        due_at=datetime.utcnow() - timedelta(minutes=1),
+        message_text="یادآوری پیگیری",
+        status="pending", attempts=0,
+    )
+    db.add_all([alias, consent, task])
+    db.commit()
+    task_id = task.id
+    db.close()
+
+    async def fake_send(chat_id, message):
+        assert message == "یادآوری پیگیری"
+        return True
+
+    with patch("followup_engine.SessionLocal", pg_sessions), \\
+         patch("appointment_engine.send_telegram_message", side_effect=fake_send):
+        result = asyncio.run(service.process_due_followups())
+    assert result["sent"] == 1
+
+    db = pg_sessions()
+    persisted = db.get(FollowupTask, task_id)
+    assert persisted.status == "sent"
+    assert persisted.sent_at is not None
+    db.close()
