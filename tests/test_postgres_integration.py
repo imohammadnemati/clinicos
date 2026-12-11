@@ -530,8 +530,7 @@ def test_followup_delivery_sends_only_with_active_consent(pg_sessions, clinic_da
         assert message == "یادآوری پیگیری"
         return True
 
-    with patch("followup_engine.SessionLocal", pg_sessions), \\
-         patch("appointment_engine.send_telegram_message", side_effect=fake_send):
+    with (\n        patch("followup_engine.SessionLocal", pg_sessions),\n        patch("appointment_engine.send_telegram_message", side_effect=fake_send),\n    ):
         result = asyncio.run(service.process_due_followups())
     assert result["sent"] == 1
 
