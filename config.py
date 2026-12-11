@@ -11,7 +11,8 @@ BOT_TOKEN = os.getenv("BOT_TOKEN", "")
 WEBAPP_URL = os.getenv("WEBAPP_URL", "").strip()
 OWNER_TELEGRAM_ID = int(os.getenv("OWNER_TELEGRAM_ID", "0"))
 
-# ========== Telegram bot credential encryption ==========\n# Dedicated Fernet key; keep only in Railway secrets, never in source control.\nTELEGRAM_BOT_TOKEN_ENCRYPTION_KEY = os.getenv("TELEGRAM_BOT_TOKEN_ENCRYPTION_KEY", "").strip()\nTELEGRAM_BOT_TOKEN_ENCRYPTION_KEY_VERSION = int(os.getenv("TELEGRAM_BOT_TOKEN_ENCRYPTION_KEY_VERSION", "1"))\n\n# ========== Database ==========
+# ========== Telegram bot credential encryption ==========\n# Dedicated Fernet key; keep only in Railway secrets, never in source control.\nTELEGRAM_BOT_TOKEN_ENCRYPTION_KEY = os.getenv("TELEGRAM_BOT_TOKEN_ENCRYPTION_KEY", "").strip()
+TELEGRAM_BOT_TOKEN_ENCRYPTION_KEYS = os.getenv("TELEGRAM_BOT_TOKEN_ENCRYPTION_KEYS", "").strip()\nTELEGRAM_BOT_TOKEN_ENCRYPTION_KEY_VERSION = int(os.getenv("TELEGRAM_BOT_TOKEN_ENCRYPTION_KEY_VERSION", "1"))\n\n# ========== Database ==========
 DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///clinic_brain.db")
 DATABASE_POOL_SIZE = int(os.getenv("DATABASE_POOL_SIZE", "10"))
 DATABASE_MAX_OVERFLOW = int(os.getenv("DATABASE_MAX_OVERFLOW", "20"))

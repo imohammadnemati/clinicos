@@ -4,7 +4,7 @@ All tables for CRM, patients, staff, leads, appointments, escalations, etc.
 Includes models for Facial Analysis feature.
 """
 
-from sqlalchemy import Column, Integer, String, Float, Boolean, DateTime, ForeignKey, Text, JSON, Index, Time
+from sqlalchemy import Column, Integer, BigInteger, String, Float, Boolean, DateTime, ForeignKey, Text, JSON, Index, Time
 from sqlalchemy.orm import declarative_base, relationship
 from datetime import datetime
 
@@ -23,7 +23,7 @@ class PlatformUser(Base):
     """Platform-level identity; deliberately separate from clinic Staff membership."""
     __tablename__ = 'platform_users'
     id = Column(Integer, primary_key=True)
-    telegram_id = Column(Integer, nullable=False, unique=True, index=True)
+    telegram_id = Column(BigInteger, nullable=False, unique=True, index=True)
     role = Column(String(30), nullable=False, default='platform_owner')
     status = Column(String(20), nullable=False, default='active')
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
@@ -50,7 +50,7 @@ class ClinicBot(Base):
     __tablename__ = 'clinic_bots'
     id = Column(Integer, primary_key=True)
     clinic_id = Column(Integer, ForeignKey('clinics.id'), nullable=False, unique=True, index=True)
-    telegram_bot_id = Column(Integer, nullable=False, unique=True, index=True)
+    telegram_bot_id = Column(BigInteger, nullable=False, unique=True, index=True)
     username = Column(String(100), nullable=False)
     display_name = Column(String(200), nullable=True)
     token_ciphertext = Column(Text, nullable=False)
