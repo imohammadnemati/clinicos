@@ -1,12 +1,12 @@
 """\nClinicOS Telegram Bot – Final Production Version
 Supports: language selection, role‑based menus, appointment wizard,
-staff management, leads, escalations, LLM orchestration (FreeLLMAPI),
+staff management, leads, escalations, Gemini-only AI orchestration,
 and AI Facial Analysis & Aesthetic Recommendation System.
 Fully internationalized (i18n) – UI texts in Fa, En, Az, Ar, Tr.
 Includes a "Change Language" button in the main menu.
 
 Note: Voice, Photo (for general use) and STT features are completely removed.
-Only FreeLLMAPI is used – no external API keys, no local LLM.
+Google Gemini is the sole runtime AI provider; no alternate provider or fallback is configured.
 """
 
 import logging
@@ -21,7 +21,7 @@ from telegram.ext import (
     Application, CommandHandler, CallbackQueryHandler, MessageHandler,
     ConversationHandler, filters, ContextTypes
 )
-from config import BOT_TOKEN, OWNER_TELEGRAM_ID, REDIS_URL, INITIAL_SCORES, FREELLMAPI_API_KEY
+from config import BOT_TOKEN, OWNER_TELEGRAM_ID, GEMINI_API_KEY
 from database import SessionLocal, init_db
 from models import (
     Clinic, Staff, Patient, PatientAlias, Lead, Appointment,
@@ -870,15 +870,9 @@ def startup_diagnostics():
     logger.info("=== ClinicOS Startup Diagnostics ===")
     if not BOT_TOKEN:
         raise RuntimeError("BOT_TOKEN is not configured")
-    if not FREELLMAPI_API_KEY:
-        logger.warning("FREELLMAPI_API_KEY is not configured; AI replies will be unavailable.")
-
-    if not REDIS_URL:
-        logger.warning("REDIS_URL not set. Scores will NOT persist across restarts.")
-    else:
-        logger.info("Redis configured. Scores will be persisted.")
-    logger.info(f"Initial provider scores: {INITIAL_SCORES}")
-    logger.info("FreeLLMAPI mode active – no external API calls.")
+    if not GEMINI_API_KEY:
+        logger.warning("GEMINI_API_KEY is not configured; AI replies and facial AI analysis will be unavailable.")
+    logger.info("Gemini-only mode active; provider fallback is disabled.")
     logger.info("Facial Analysis module loaded.")
 
 # ========== Main Application ==========
@@ -964,7 +958,7 @@ def main():
     
     app.add_error_handler(error_handler)
 
-    logger.info("🚀 ClinicOS bot started with FreeLLMAPI, Facial Analysis, and text-only mode")
+    logger.info("🚀 ClinicOS bot started with Google Gemini, Facial Analysis, and text-only mode")
     app.run_polling()
 
 if __name__ == "__main__":
