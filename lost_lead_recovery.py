@@ -207,11 +207,18 @@ async def recover_lost_leads():
 
 
 # ========== Manual Recovery (for admin commands) ==========
-async def recover_specific_lead(lead_id: int, custom_message: Optional[str] = None) -> bool:
-    """Manually trigger recovery for a specific lead (e.g., from admin panel)."""
+async def recover_specific_lead(
+    lead_id: int, clinic_id: int, custom_message: Optional[str] = None
+) -> bool:
+    """Manually trigger recovery for a lead within the explicitly authorized clinic."""
+    if clinic_id is None:
+        return False
     db = SessionLocal()
     try:
-        lead = db.query(Lead).filter_by(id=lead_id).first()
+        lead = db.query(Lead).filter(
+            Lead.id == lead_id,
+            Lead.clinic_id == clinic_id,
+        ).first()
         if not lead:
             logger.error(f"Lead {lead_id} not found")
             return False
@@ -223,7 +230,13 @@ async def recover_specific_lead(lead_id: int, custom_message: Optional[str] = No
         if not patient:
             logger.error("Recovery refused for lead %s: patient tenant mismatch.", lead_id)
             return False
-        alias = db.query(PatientAlias).filter_by(patient_id=lead.patient_id, platform='telegram').first()
+        alias = db.query(PatientAlias).join(
+            Patient, Patient.id == PatientAlias.patient_id
+        ).filter(
+            PatientAlias.patient_id == lead.patient_id,
+            PatientAlias.platform == 'telegram',
+            Patient.clinic_id == clinic_id,
+        ).first()
         if not alias or not alias.external_user_id:
             logger.error(f"No telegram alias for lead {lead_id}")
             return False
@@ -279,11 +292,16 @@ def get_leads_needing_recovery(clinic_id: int, days: int = 7) -> List[Dict]:
         db.close()
 
 
-def reset_recovery_attempts(lead_id: int) -> bool:
-    """Reset recovery attempts (e.g., if patient responded)."""
+def reset_recovery_attempts(lead_id: int, clinic_id: int) -> bool:
+    """Reset recovery attempts only inside the explicitly authorized clinic."""
+    if clinic_id is None:
+        return False
     db = SessionLocal()
     try:
-        lead = db.query(Lead).filter_by(id=lead_id).first()
+        lead = db.query(Lead).filter(
+            Lead.id == lead_id,
+            Lead.clinic_id == clinic_id,
+        ).first()
         if lead:
             lead.recovery_attempts = 0
             lead.pipeline_stage = 'new'
