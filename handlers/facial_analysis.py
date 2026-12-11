@@ -42,7 +42,7 @@ from i18n import get_text
 logger = logging.getLogger(__name__)
 
 _PRESCRIPTIVE_QUANTITY_RE = re.compile(
-    r"(?i)\\b\\d+(?:\\.\\d+)?\\s*(?:cc|ml|units?|mg|µg|mcg|iu)\\b"
+    r"(?i)\b\d+(?:\.\d+)?\s*(?:cc|ml|units?|mg|µg|mcg|iu)\b"
 )
 _PRESCRIPTIVE_FIELD_NAMES = {
     "estimated_units", "estimated_volume", "dose", "dosage",
