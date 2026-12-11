@@ -540,3 +540,45 @@ def test_followup_delivery_sends_only_with_active_consent(pg_sessions, clinic_da
     assert persisted.status == "sent"
     assert persisted.sent_at is not None
     db.close()
+
+
+def test_followup_respects_latest_consent_revocation(pg_sessions, clinic_data):
+    import followup_engine as service
+    from models import DataConsent, FollowupTask
+
+    db = pg_sessions()
+    patient_id = clinic_data["patient"]
+    alias = PatientAlias(
+        patient_id=patient_id, platform="telegram",
+        external_user_id=str(730000000 + int(uuid.uuid4().int % 100000000)),
+    )
+    granted = DataConsent(
+        patient_id=patient_id, consent_given=True,
+        created_at=datetime.utcnow() - timedelta(days=1),
+    )
+    revoked = DataConsent(
+        patient_id=patient_id, consent_given=False,
+        created_at=datetime.utcnow(),
+    )
+    task = FollowupTask(
+        clinic_id=clinic_data["clinic_a"], patient_id=patient_id,
+        due_at=datetime.utcnow() - timedelta(minutes=1),
+        message_text="یادآوری پیگیری", status="pending", attempts=0,
+    )
+    db.add_all([alias, granted, revoked, task])
+    db.commit()
+    task_id = task.id
+    db.close()
+
+    async def never_send(*args, **kwargs):
+        raise AssertionError("Revoked consent must prevent delivery")
+
+    with patch("followup_engine.SessionLocal", pg_sessions), patch(
+        "appointment_engine.send_telegram_message", side_effect=never_send
+    ):
+        result = asyncio.run(service.process_due_followups())
+
+    assert result["cancelled"] == 1
+    db = pg_sessions()
+    assert db.get(FollowupTask, task_id).status == "cancelled"
+    db.close()
