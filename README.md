@@ -23,11 +23,13 @@ Telegram-first AI assistant for aesthetic clinics. The current repository state 
 - Clinic-scoped FAQ review commands: `/faq_pending`, `/faq_approve <id>`, `/faq_reject <id>`
 - Approved, unexpired, language-matched FAQ retrieval with dynamic pricing/availability excluded
 - Versioned Alembic migration baseline
+- Read-only Secretary Copilot briefing and seven-day Weekly Report from persisted KPIs
+- Telegram-authenticated staff Mini App: clinic dashboard, follow-up queue, FAQ review, and weekly report
 - PostgreSQL integration tests and GitHub Actions CI
 
 ## Product scope still in progress
 
-The broader Clinicos vision is larger than the current Phase 1 implementation. The full Mini App, web/mobile clients, advanced reporting, A/B testing, complete follow-up automation, secretary copilot, FAQ intelligence, and the complete multi-agent workflow are not yet represented as finished features. Do not treat these roadmap items as implemented.
+The broader Clinicos vision is larger than the current Phase 1 implementation. The staff Mini App is an initial operational slice, not a complete clinic-management interface. Full web/mobile clients, advanced reporting and analytics, follow-up retry/recovery and policy configuration UI, full secretary copilot workflows, A/B testing, and the complete multi-agent workflow remain in progress. Do not treat these roadmap items as finished features.
 
 ## Staff Telegram commands
 
@@ -86,7 +88,8 @@ The active workflow is `.github/workflows/ci.yml`. It runs on pull requests targ
 Recorded verification:
 
 - Phase 1 remediation baseline: GitHub Actions and the isolated Railway staging test runner each reported **67 passed**, with one non-blocking warning.
-- Current Follow-up Engine + FAQ Intelligence + Secretary Copilot + Weekly Report code: GitHub Actions run #103 passed **79 tests**, with one non-blocking Python deprecation warning.
+- Follow-up Engine + FAQ Intelligence + Secretary Copilot + Weekly Report backend: GitHub Actions run #103 passed **79 tests**, with one non-blocking Python deprecation warning.
+- Staff Mini App + Telegram WebApp authentication: GitHub Actions run #111 passed **84 tests**, with one non-blocking Python deprecation warning.
 - The latest CI run includes Python dependency checks, module compilation, SQLite migration/FAQ tests, and PostgreSQL integration tests using isolated temporary schemas.
 - Earlier staging smoke checks verified Telegram Bot API `getMe` and live Gemini generation; no patient or staff messages were sent.
 - CI and historical staging results are regression evidence, not production certification.
