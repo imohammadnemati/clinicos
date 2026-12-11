@@ -23,8 +23,19 @@ class GeminiProvider(BaseLLMProvider):
         self.api_key = (api_key if api_key is not None else GEMINI_API_KEY).strip()
         if client is None and not self.api_key:
             raise RuntimeError("GEMINI_API_KEY is required; AI generation is disabled.")
-        self.client = client or genai.Client(api_key=self.api_key).aio
+
+        # Keep the owning sync SDK client: the SDK documents that closing its
+        # async client does not close the sync client's own resources.
+        self._sdk_client = None
+        if client is None:
+            self._sdk_client = genai.Client(api_key=self.api_key)
+            self.client = self._sdk_client.aio
+        else:
+            self.client = client
+
         self.model_name = GEMINI_MODEL
+        if not self.model_name:
+            raise RuntimeError("GEMINI_MODEL must be a non-empty model identifier.")
         self.default_max_tokens = GEMINI_MAX_TOKENS
 
     async def generate(self, prompt: str, task: str = "conversation", **kwargs) -> str:
@@ -57,6 +68,11 @@ class GeminiProvider(BaseLLMProvider):
             return False
 
     async def aclose(self) -> None:
-        close = getattr(self.client, "aclose", None)
-        if close:
-            await close()
+        """Close both async and owning sync SDK clients, when present."""
+        close_async = getattr(self.client, "aclose", None)
+        if close_async:
+            await close_async()
+
+        close_sync = getattr(self._sdk_client, "close", None)
+        if close_sync:
+            close_sync()
