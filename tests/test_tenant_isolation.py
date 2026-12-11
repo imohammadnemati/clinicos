@@ -134,3 +134,31 @@ def test_kpi_summary_scopes_all_periods_to_requested_clinic():
     for call in filters:
         rendered = " ".join(str(arg) for arg in call.args)
         assert "daily_kpi.clinic_id" in rendered
+
+
+
+def test_manual_recovery_requires_explicit_clinic_scope():
+    from lost_lead_recovery import recover_specific_lead, reset_recovery_attempts
+
+    with patch("lost_lead_recovery.SessionLocal") as session:
+        assert reset_recovery_attempts(123, None) is False
+        session.assert_not_called()
+
+    with patch("lost_lead_recovery.SessionLocal") as session:
+        import asyncio
+        assert asyncio.run(recover_specific_lead(123, None)) is False
+        session.assert_not_called()
+
+
+def test_reset_recovery_attempts_filters_by_clinic():
+    from lost_lead_recovery import reset_recovery_attempts
+
+    db = MagicMock()
+    db.query.return_value.filter.return_value.first.return_value = None
+    with patch("lost_lead_recovery.SessionLocal", return_value=db):
+        assert reset_recovery_attempts(123, 77) is False
+
+    db.query.assert_called_once_with(__import__("models").Lead)
+    db.query.return_value.filter.assert_called_once()
+    rendered = " ".join(str(arg) for arg in db.query.return_value.filter.call_args.args)
+    assert "leads.clinic_id" in rendered
