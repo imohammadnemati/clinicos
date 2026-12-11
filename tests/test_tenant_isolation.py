@@ -409,3 +409,72 @@ def test_cancellation_rejects_patient_from_different_clinic():
 
     assert appointment.status == "scheduled"
     db.commit.assert_not_called()
+
+
+
+def test_unauthorized_user_cannot_cancel_appointment_command():
+    import asyncio
+    from unittest.mock import AsyncMock, MagicMock
+    from bot import cancel_appointment_command
+
+    message = MagicMock()
+    message.reply_text = AsyncMock()
+    update = MagicMock(effective_user=MagicMock(id=555), effective_message=message)
+    context = MagicMock(args=["15", "patient requested"])
+
+    with patch("bot.get_user_role", return_value="patient"), \
+         patch("bot.SessionLocal") as session, \
+         patch("bot.cancel_appointment") as cancel:
+        asyncio.run(cancel_appointment_command(update, context))
+
+    session.assert_not_called()
+    cancel.assert_not_called()
+    message.reply_text.assert_awaited_once()
+
+
+def test_cancel_command_uses_verified_clinic_staff_identity():
+    import asyncio
+    from unittest.mock import AsyncMock, MagicMock
+    from bot import cancel_appointment_command
+
+    message = MagicMock()
+    message.reply_text = AsyncMock()
+    update = MagicMock(effective_user=MagicMock(id=555), effective_message=message)
+    context = MagicMock(args=["15", "patient", "requested", "cancellation"])
+    staff = MagicMock(id=44)
+    db = MagicMock()
+    db.query.return_value.filter.return_value.first.return_value = staff
+
+    with patch("bot.get_user_role", return_value="doctor"), \
+         patch("bot.get_user_clinic_id", return_value=7), \
+         patch("bot.SessionLocal", return_value=db), \
+         patch("bot.cancel_appointment", return_value=True) as cancel:
+        asyncio.run(cancel_appointment_command(update, context))
+
+    cancel.assert_called_once_with(
+        15,
+        reason="patient requested cancellation",
+        staff_id=44,
+        clinic_id=7,
+    )
+    message.reply_text.assert_awaited_once()
+
+
+def test_cancel_command_rejects_missing_or_invalid_appointment_id():
+    import asyncio
+    from unittest.mock import AsyncMock, MagicMock
+    from bot import cancel_appointment_command
+
+    for args in ([], ["not-a-number"], ["0"]):
+        message = MagicMock()
+        message.reply_text = AsyncMock()
+        update = MagicMock(effective_user=MagicMock(id=555), effective_message=message)
+        context = MagicMock(args=args)
+        with patch("bot.get_user_role", return_value="secretary"), \
+             patch("bot.get_user_clinic_id", return_value=7), \
+             patch("bot.SessionLocal") as session, \
+             patch("bot.cancel_appointment") as cancel:
+            asyncio.run(cancel_appointment_command(update, context))
+        session.assert_not_called()
+        cancel.assert_not_called()
+        message.reply_text.assert_awaited_once()
