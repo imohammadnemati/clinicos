@@ -132,7 +132,7 @@ def confirm_appointment(request_id: int, confirmed_date: datetime, staff_id: int
 
     db = SessionLocal()
     try:
-        req = db.query(AppointmentRequest).filter_by(id=request_id).first()
+        req = db.query(AppointmentRequest).filter_by(id=request_id).with_for_update().first()
         if not req or req.status != APPOINTMENT_REQUEST_PENDING:
             logger.error(f"Request {request_id} not found or not pending")
             return False
@@ -142,8 +142,12 @@ def confirm_appointment(request_id: int, confirmed_date: datetime, staff_id: int
             logger.error(f"Lead not found for request {request_id}")
             return False
 
-        staff = db.query(Staff).filter_by(id=staff_id).first()
-        if not staff or staff.clinic_id != req.clinic_id:
+        staff = db.query(Staff).filter(
+            Staff.id == staff_id,
+            Staff.clinic_id == req.clinic_id,
+            Staff.role.in_(['owner', 'doctor', 'secretary']),
+        ).first()
+        if not staff:
             logger.error("Appointment confirmation denied: staff/clinic mismatch")
             return False
 
@@ -200,8 +204,8 @@ def cancel_appointment(
     """Cancel a scheduled appointment and update lead pipeline."""
     db = SessionLocal()
     try:
-        appt = db.query(Appointment).filter_by(id=appointment_id).first()
-        if not appt or appt.status == APPOINTMENT_CANCELLED:
+        appt = db.query(Appointment).filter_by(id=appointment_id).with_for_update().first()
+        if not appt or appt.status != APPOINTMENT_SCHEDULED:
             return False
         if clinic_id is None and staff_id is not None:
             staff = db.query(Staff).filter_by(id=staff_id).first()
@@ -210,8 +214,12 @@ def cancel_appointment(
             logger.error("Appointment cancellation denied: clinic mismatch")
             return False
         if staff_id is not None:
-            staff = db.query(Staff).filter_by(id=staff_id).first()
-            if not staff or staff.clinic_id != appt.clinic_id:
+            staff = db.query(Staff).filter(
+                Staff.id == staff_id,
+                Staff.clinic_id == appt.clinic_id,
+                Staff.role.in_(['owner', 'doctor', 'secretary']),
+            ).first()
+            if not staff:
                 logger.error("Appointment cancellation denied: staff/clinic mismatch")
                 return False
         appt.status = APPOINTMENT_CANCELLED
