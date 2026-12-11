@@ -1,20 +1,13 @@
 # ============================================================
 # Clinicos – Dockerfile برای استقرار در Railway
 # Google Gemini + Facial Analysis (MediaPipe, OpenCV, ReportLab)
-# بدون Local LLM، بدون STT، بدون Vosk، بدون Whisper
 # ============================================================
 
 FROM python:3.11-slim
 
-# ============================================================
-# تنظیم دایرکتوری کاری
-# ============================================================
 WORKDIR /app
 
-# ============================================================
-# نصب وابستگی‌های سیستمی برای OpenCV و MediaPipe
-# (libgl1 به‌جای libgl1-mesa-glx که در trixie وجود ندارد)
-# ============================================================
+# System libraries for OpenCV/MediaPipe and DejaVu font for Persian PDF reports.
 RUN apt-get update && apt-get install -y --no-install-recommends \
     gcc \
     g++ \
@@ -24,37 +17,21 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libxext6 \
     libxrender-dev \
     libgomp1 \
+    fonts-dejavu-core \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
 
-# ============================================================
-# کپی requirements برای کش بهتر
-# ============================================================
 COPY requirements.txt .
 
-# ============================================================
-# نصب وابستگی‌های پایتون
-# ============================================================
-RUN pip install --no-cache-dir --no-build-isolation -r requirements.txt
+# Use pip's normal build isolation, matching the CI installation path.
+RUN pip install --no-cache-dir -r requirements.txt
 
-# ============================================================
-# کپی کل پروژه
-# ============================================================
 COPY . .
 
-# ============================================================
-# متغیرهای محیطی
-# ============================================================
 ENV PYTHONUNBUFFERED=1
 ENV OPENCV_IO_ENABLE_OPENEXR=0
 ENV TF_CPP_MIN_LOG_LEVEL=2
 
-# ============================================================
-# پورت (فقط برای سازگاری)
-# ============================================================
 EXPOSE 8080
 
-# ============================================================
-# دستور اجرا
-# ============================================================
 CMD ["python", "bot.py"]
