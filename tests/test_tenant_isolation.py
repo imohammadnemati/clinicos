@@ -114,3 +114,24 @@ def test_identity_merge_refuses_cross_clinic_patients():
     with patch("identity_resolution.SessionLocal", return_value=db):
         assert merge_patients(10, 20) is False
         db.commit.assert_not_called()
+
+
+
+def test_kpi_summary_scopes_all_periods_to_requested_clinic():
+    from kpi_engine import get_kpi_summary
+    from models import DailyKPI
+
+    db = MagicMock()
+    query = db.query.return_value
+    query.filter.return_value.all.return_value = []
+    query.filter_by.return_value.first.return_value = None
+
+    with patch("kpi_engine.SessionLocal", return_value=db):
+        result = get_kpi_summary(77)
+
+    assert result["today"]["leads"] == 0
+    filters = query.filter.call_args_list
+    assert len(filters) == 3
+    for call in filters:
+        rendered = " ".join(str(arg) for arg in call.args)
+        assert "daily_kpi.clinic_id" in rendered
