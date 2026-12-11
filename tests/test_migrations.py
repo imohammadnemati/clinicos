@@ -24,8 +24,12 @@ def test_initial_migration_creates_schema_and_version_table(tmp_path):
             assert "patients" in tables
             assert "appointments" in tables
             assert "followup_tasks" in tables
+            assert "platform_users" in tables
+            assert "clinic_memberships" in tables
+            assert "clinic_bots" in tables
+            assert "platform_audit_logs" in tables
             assert "alembic_version" in tables
-            assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == "20261211_0003"
+            assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == "20261211_0004"
     finally:
         engine.dispose()
 

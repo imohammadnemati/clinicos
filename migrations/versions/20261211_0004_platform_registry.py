@@ -21,7 +21,6 @@ def upgrade():
             sa.Column("status", sa.String(20), nullable=False, server_default="active"),
             sa.Column("created_at", sa.DateTime(), nullable=False),
             sa.Column("updated_at", sa.DateTime(), nullable=True),
-            sa.UniqueConstraint("telegram_id", name="uq_platform_users_telegram_id"),
         )
         op.create_index("ix_platform_users_telegram_id", "platform_users", ["telegram_id"], unique=True)
     if "clinic_memberships" not in tables:
@@ -56,8 +55,6 @@ def upgrade():
             sa.Column("created_by_platform_user_id", sa.Integer(), sa.ForeignKey("platform_users.id"), nullable=True),
             sa.Column("created_at", sa.DateTime(), nullable=False),
             sa.Column("updated_at", sa.DateTime(), nullable=True),
-            sa.UniqueConstraint("clinic_id", name="uq_clinic_bots_clinic_id"),
-            sa.UniqueConstraint("telegram_bot_id", name="uq_clinic_bots_telegram_bot_id"),
         )
         op.create_index("ix_clinic_bots_clinic_id", "clinic_bots", ["clinic_id"], unique=True)
         op.create_index("ix_clinic_bots_telegram_bot_id", "clinic_bots", ["telegram_bot_id"], unique=True)

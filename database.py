@@ -122,6 +122,7 @@ def create_default_clinic():
             if not platform_user:
                 db.add(PlatformUser(telegram_id=OWNER_TELEGRAM_ID, role="platform_owner", status="active"))
                 db.flush()
+                db.commit()
             owner = db.query(Staff).filter_by(telegram_id=OWNER_TELEGRAM_ID).first()
             if not owner:
                 owner = Staff(

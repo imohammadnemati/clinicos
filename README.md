@@ -27,7 +27,7 @@ Telegram-first AI assistant for aesthetic clinics. The current repository state 
 - Telegram-authenticated staff Mini App: clinic dashboard, follow-up queue, FAQ review, and weekly report
 - PostgreSQL integration tests and GitHub Actions CI
 
-## Product scope still in progress
+## Multi-clinic platform foundation\n\nThe platform-level multi-clinic and tenant bot fleet architecture is documented in `clinicos-review/CLINICOS_MULTI_CLINIC_AND_BOT_FLEET_SPEC.md`. The initial registry foundation adds platform identities, multi-clinic memberships, encrypted bot credential records, and platform audit logs. Tenant bot delivery is not active yet; secure onboarding and webhook fleet routing remain subsequent stages.\n\nBefore enabling bot credential onboarding, configure `TELEGRAM_BOT_TOKEN_ENCRYPTION_KEY` (or a versioned `TELEGRAM_BOT_TOKEN_ENCRYPTION_KEYS` JSON keyring) as a Railway secret. Never put bot tokens or encryption keys in source control, ordinary Telegram chat messages, logs, or browser storage.\n\n## Product scope still in progress
 
 The broader Clinicos vision is larger than the current Phase 1 implementation. The staff Mini App is an initial operational slice, not a complete clinic-management interface. Full web/mobile clients, advanced reporting and analytics, follow-up retry/recovery and policy configuration UI, full secretary copilot workflows, A/B testing, and the complete multi-agent workflow remain in progress. Do not treat these roadmap items as finished features.
 
