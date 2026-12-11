@@ -121,14 +121,17 @@ async def process_due_followups(now: Optional[datetime] = None, limit: int = 50)
                 PatientAlias.platform == "telegram",
                 PatientAlias.external_user_id.isnot(None),
             ).first() if patient else None
+            # Evaluate the latest consent record, including revocations and expiry.
             consent = db.query(DataConsent).filter(
                 DataConsent.patient_id == task.patient_id,
-                DataConsent.consent_given.is_(True),
-            ).filter(
-                (DataConsent.expires_at.is_(None)) | (DataConsent.expires_at > now)
-            ).order_by(DataConsent.created_at.desc()).first() if patient else None
+            ).order_by(DataConsent.created_at.desc(), DataConsent.id.desc()).first() if patient else None
+            consent_active = bool(
+                consent
+                and consent.consent_given
+                and (consent.expires_at is None or consent.expires_at > now)
+            )
 
-            if not patient or not alias or not consent:
+            if not patient or not alias or not consent_active:
                 task.status = "cancelled"
                 task.last_error = "Patient, Telegram alias, or active consent unavailable."
                 result["cancelled"] += 1
