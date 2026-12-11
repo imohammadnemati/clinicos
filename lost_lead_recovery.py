@@ -154,21 +154,23 @@ async def recover_lost_leads():
                 skipped_count += 1
                 continue
 
-            # Find patient alias (telegram)
-            alias = db.query(PatientAlias).filter_by(
-                patient_id=lead.patient_id, platform='telegram'
-            ).first()
-            if not alias or not alias.external_user_id:
-                logger.warning(f"No telegram alias for lead {lead.id}")
-                continue
-
-            # Never message an alias unless its patient belongs to this lead's clinic.
+            # Verify tenant ownership before resolving any delivery address.
             patient = db.query(Patient).filter(
                 Patient.id == lead.patient_id,
                 Patient.clinic_id == lead.clinic_id,
             ).first()
             if not patient:
                 logger.error("Skipping recovery for lead %s: patient tenant mismatch.", lead.id)
+                continue
+            alias = db.query(PatientAlias).join(
+                Patient, Patient.id == PatientAlias.patient_id
+            ).filter(
+                PatientAlias.patient_id == lead.patient_id,
+                PatientAlias.platform == 'telegram',
+                Patient.clinic_id == lead.clinic_id,
+            ).first()
+            if not alias or not alias.external_user_id:
+                logger.warning(f"No telegram alias for lead {lead.id}")
                 continue
             lang = patient.preferred_language or 'fa'
 
@@ -270,8 +272,11 @@ def get_leads_needing_recovery(clinic_id: int, days: int = 7) -> List[Dict]:
     now = datetime.utcnow()
     cutoff = now - timedelta(days=days)
     try:
-        leads = db.query(Lead, Patient).join(Patient).filter(
+        leads = db.query(Lead, Patient).join(
+            Patient, Patient.id == Lead.patient_id
+        ).filter(
             Lead.clinic_id == clinic_id,
+            Patient.clinic_id == clinic_id,
             Lead.pipeline_stage == 'new',
             Lead.recovery_attempts < MAX_RECOVERY_ATTEMPTS,
             Lead.created_at < cutoff
