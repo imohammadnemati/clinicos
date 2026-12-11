@@ -1,5 +1,5 @@
 # ============================================================
-# Clinicos – Dockerfile برای استقرار در Railway
+# Clinicos – Railway runtime and isolated test-runner image
 # Google Gemini + Facial Analysis (MediaPipe, OpenCV, ReportLab)
 # ============================================================
 
@@ -7,23 +7,20 @@ FROM python:3.11-slim
 
 WORKDIR /app
 
-# System libraries for OpenCV/MediaPipe and DejaVu font for Persian PDF reports.
+# Runtime shared libraries for OpenCV/MediaPipe and DejaVu font for PDF reports.
+# All Python dependencies used by CI are distributed as wheels; compilers are unnecessary.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    gcc \
-    g++ \
     libgl1 \
     libglib2.0-0 \
     libsm6 \
     libxext6 \
-    libxrender-dev \
+    libxrender1 \
     libgomp1 \
     fonts-dejavu-core \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt .
-
-# Use pip's normal build isolation, matching the CI installation path.
 RUN pip install --no-cache-dir -r requirements.txt
 
 COPY . .
