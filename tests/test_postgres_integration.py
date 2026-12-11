@@ -303,3 +303,61 @@ def test_postgres_reminder_never_sends_to_cross_tenant_patient(pg_sessions, clin
     persisted = db.get(Appointment, appointment_id)
     assert persisted.reminder_sent is False
     db.close()
+
+
+
+def test_postgres_concurrent_reminder_jobs_do_not_double_send(
+    pg_sessions, clinic_data, monkeypatch
+):
+    import appointment_engine as service
+
+    db = pg_sessions()
+    patient = db.get(Patient, clinic_data["patient"])
+    alias = PatientAlias(
+        patient_id=patient.id, platform="telegram",
+        external_user_id=str(900000000 + int(uuid.uuid4().int % 90000000)),
+    )
+    appointment = Appointment(
+        clinic_id=clinic_data["clinic_a"], lead_id=clinic_data["lead"],
+        patient_id=patient.id, service="botox",
+        appointment_date=datetime.utcnow() + timedelta(hours=2),
+        status="scheduled", reminder_sent=False, no_show=False,
+    )
+    db.add_all([alias, appointment])
+    db.commit()
+    appointment_id = appointment.id
+    db.close()
+
+    monkeypatch.setattr(service, "SessionLocal", pg_sessions)
+    first_send_started = threading.Event()
+    release_first_send = threading.Event()
+    count_lock = threading.Lock()
+    send_count = 0
+
+    async def controlled_send(*args, **kwargs):
+        nonlocal send_count
+        with count_lock:
+            send_count += 1
+        first_send_started.set()
+        await asyncio.to_thread(release_first_send.wait, 10)
+        return True
+
+    monkeypatch.setattr(service, "send_telegram_message", controlled_send)
+
+    def run_job():
+        return asyncio.run(service.send_reminders())
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(run_job)
+        assert first_send_started.wait(timeout=10), "First reminder job did not reach delivery"
+        second = pool.submit(run_job)
+        try:
+            second.result(timeout=10)
+        finally:
+            release_first_send.set()
+        first.result(timeout=10)
+
+    assert send_count == 1
+    db = pg_sessions()
+    assert db.get(Appointment, appointment_id).reminder_sent is True
+    db.close()
