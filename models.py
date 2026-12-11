@@ -19,6 +19,66 @@ class Clinic(Base):
     created_at = Column(DateTime, default=datetime.utcnow)
 
 
+class PlatformUser(Base):
+    """Platform-level identity; deliberately separate from clinic Staff membership."""
+    __tablename__ = 'platform_users'
+    id = Column(Integer, primary_key=True)
+    telegram_id = Column(Integer, nullable=False, unique=True, index=True)
+    role = Column(String(30), nullable=False, default='platform_owner')
+    status = Column(String(20), nullable=False, default='active')
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+class ClinicMembership(Base):
+    """A person's explicit membership in a clinic; one person may belong to many clinics."""
+    __tablename__ = 'clinic_memberships'
+    id = Column(Integer, primary_key=True)
+    platform_user_id = Column(Integer, ForeignKey('platform_users.id'), nullable=False, index=True)
+    clinic_id = Column(Integer, ForeignKey('clinics.id'), nullable=False, index=True)
+    role = Column(String(30), nullable=False)
+    status = Column(String(20), nullable=False, default='active')
+    invited_by_platform_user_id = Column(Integer, ForeignKey('platform_users.id'), nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    __table_args__ = (
+        Index('uq_clinic_membership_user_clinic', 'platform_user_id', 'clinic_id', unique=True),
+    )
+
+
+class ClinicBot(Base):
+    """One dedicated Telegram bot identity per clinic; credentials are encrypted at rest."""
+    __tablename__ = 'clinic_bots'
+    id = Column(Integer, primary_key=True)
+    clinic_id = Column(Integer, ForeignKey('clinics.id'), nullable=False, unique=True, index=True)
+    telegram_bot_id = Column(Integer, nullable=False, unique=True, index=True)
+    username = Column(String(100), nullable=False)
+    display_name = Column(String(200), nullable=True)
+    token_ciphertext = Column(Text, nullable=False)
+    webhook_secret_ciphertext = Column(Text, nullable=True)
+    webhook_secret_hash = Column(String(64), nullable=True)
+    encryption_key_version = Column(Integer, nullable=False, default=1)
+    status = Column(String(20), nullable=False, default='pending')
+    last_verified_at = Column(DateTime, nullable=True)
+    last_error_code = Column(String(80), nullable=True)
+    created_by_platform_user_id = Column(Integer, ForeignKey('platform_users.id'), nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+class PlatformAuditLog(Base):
+    """Append-only audit record for platform-level and cross-tenant actions."""
+    __tablename__ = 'platform_audit_logs'
+    id = Column(Integer, primary_key=True)
+    actor_platform_user_id = Column(Integer, ForeignKey('platform_users.id'), nullable=True)
+    clinic_id = Column(Integer, ForeignKey('clinics.id'), nullable=True, index=True)
+    action = Column(String(100), nullable=False)
+    target_type = Column(String(50), nullable=False)
+    target_id = Column(String(100), nullable=True)
+    request_id = Column(String(100), nullable=True)
+    metadata_json = Column(JSON, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
+
+
 class Staff(Base):
     __tablename__ = 'staff'
     id = Column(Integer, primary_key=True)
