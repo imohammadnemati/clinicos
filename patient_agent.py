@@ -392,9 +392,11 @@ async def process_patient_message(
         conversation_history = await get_conversation_history(
             session_id, db, clinic_id=clinic_id, limit=6
         )
-        prev_state = db.query(ConversationState).filter(
-            ConversationState.session_id == session_id,
+        prev_state = db.query(ConversationState).join(
+            SessionModel,
             ConversationState.session_id == SessionModel.id,
+        ).filter(
+            ConversationState.session_id == session_id,
             SessionModel.clinic_id == clinic_id,
         ).first()
         context_str = ""
@@ -413,24 +415,26 @@ async def process_patient_message(
         facts_json = re.sub(r"```json\n?|```", "", facts_json.strip())
         try:
             facts = json.loads(facts_json)
-        except json.JSONDecodeError:
-            facts = {
-                "intent": "inquiry",
-                "service": "none",
-                "price_interest": False,
-                "urgency": "low",
-                "appointment_request": False,
-                "objection_category": "none",
-                "extracted_question": raw_text,
-                "requires_human": False,
-                "fear_level": None,
-                "trust_level": None,
-                "price_sensitivity": None,
-                "important_memory": None,
-            }
+        except (json.JSONDecodeError, TypeError):
+            facts = {}
 
-        # Ensure all keys exist
+        # Treat model output as untrusted input. Never allow a valid JSON list,
+        # scalar, or malformed object to enter downstream business logic.
+        if not isinstance(facts, dict):
+            facts = {}
         facts = ensure_facts_keys(facts)
+        if not isinstance(facts.get("extracted_question"), str):
+            facts["extracted_question"] = raw_text
+        facts["extracted_question"] = facts["extracted_question"][:2000]
+        if not isinstance(facts.get("important_memory"), dict):
+            facts["important_memory"] = None
+        for score_key in ("fear_level", "trust_level", "price_sensitivity"):
+            value = facts.get(score_key)
+            if value is not None:
+                try:
+                    facts[score_key] = max(0, min(10, int(value)))
+                except (TypeError, ValueError):
+                    facts[score_key] = None
 
         if facts.get("service") in ["none", None] and prev_state and prev_state.current_goal:
             facts["service"] = prev_state.current_goal
@@ -476,17 +480,23 @@ async def process_patient_message(
 
         if facts.get("important_memory") and isinstance(facts["important_memory"], dict):
             mem = facts["important_memory"]
-            memory = PatientMemory(
-                patient_id=patient_id,
-                memory_type=mem.get("type", "other"),
-                memory_text=mem.get("text", ""),
-                importance_score=mem.get("importance", 5),
-                mention_count=1,
-                confidence=0.8,
-                source="llm",
-                created_at=datetime.utcnow(),
-            )
-            db.add(memory)
+            memory_text = mem.get("text")
+            if isinstance(memory_text, str) and memory_text.strip():
+                try:
+                    importance = max(1, min(10, int(mem.get("importance", 5))))
+                except (TypeError, ValueError):
+                    importance = 5
+                memory = PatientMemory(
+                    patient_id=patient_id,
+                    memory_type=str(mem.get("type") or "other")[:50],
+                    memory_text=memory_text.strip()[:1000],
+                    importance_score=importance,
+                    mention_count=1,
+                    confidence=0.8,
+                    source="llm",
+                    created_at=datetime.utcnow(),
+                )
+                db.add(memory)
 
         # Lead score
         lead_score = calculate_lead_score(
@@ -535,14 +545,8 @@ async def process_patient_message(
                 db.flush()
                 db.add(PipelineHistory(lead_id=lead.id, stage="new"))
                 if facts.get("appointment_request"):
-                    db.add(
-                        AppointmentRequest(
-                            clinic_id=clinic_id,
-                            lead_id=lead.id,
-                            suggested_date=datetime.utcnow(),
-                            status="pending",
-                        )
-                    )
+                    # Do not create a schedulable request with a fabricated/past
+                    # timestamp. The booking flow must collect a real future date.
 
         # Generate reply
         answer = await generate_reply(
