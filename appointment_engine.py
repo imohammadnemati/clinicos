@@ -47,6 +47,25 @@ def _is_future_date(date: datetime) -> bool:
     """Check if date is in the future (with a 5‑minute buffer)."""
     return date > (datetime.utcnow() + timedelta(minutes=5))
 
+def _schedule_background_notification(coro, operation: str) -> bool:
+    """Schedule a best-effort coroutine without changing a committed operation's result."""
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        coro.close()
+        logger.warning(
+            "%s committed; notification skipped because no event loop is running.",
+            operation,
+        )
+        return False
+    try:
+        loop.create_task(coro)
+        return True
+    except Exception:
+        coro.close()
+        logger.exception("Could not schedule notification for %s", operation)
+        return False
+
 def _get_existing_appointment(
     clinic_id: int, patient_id: int, appointment_date: datetime
 ) -> Optional[Appointment]:
@@ -113,7 +132,10 @@ def create_appointment_request(lead_id: int, suggested_date: datetime, notes: Op
         db.commit()
 
         # Notify secretaries (async)
-        asyncio.create_task(_notify_staff_of_request(lead.clinic_id, request.id))
+        _schedule_background_notification(
+            _notify_staff_of_request(lead.clinic_id, request.id),
+            f"appointment request {request.id}",
+        )
         return request.id
     except Exception as e:
         logger.error(f"Create appointment request error: {e}")
@@ -186,7 +208,10 @@ def confirm_appointment(request_id: int, confirmed_date: datetime, staff_id: int
         db.add(ph)
         db.commit()
 
-        asyncio.create_task(_notify_patient_confirmed(lead.patient_id, confirmed_date, lead.service))
+        _schedule_background_notification(
+            _notify_patient_confirmed(lead.patient_id, confirmed_date, lead.service),
+            f"appointment confirmation {request_id}",
+        )
         return True
     except Exception as e:
         logger.error(f"Confirm appointment error: {e}")
@@ -239,7 +264,10 @@ def cancel_appointment(
             ph = PipelineHistory(lead_id=lead.id, stage="lost", changed_at=datetime.utcnow(), changed_by=staff_id)
             db.add(ph)
         db.commit()
-        asyncio.create_task(_notify_patient_cancellation(appt.patient_id, appt.service, reason))
+        _schedule_background_notification(
+            _notify_patient_cancellation(appt.patient_id, appt.service, reason),
+            f"appointment cancellation {appointment_id}",
+        )
         return True
     except Exception as e:
         logger.error(f"Cancel appointment error: {e}")
@@ -293,15 +321,10 @@ def reschedule_appointment(
         patient_id = appt.patient_id
         service = appt.service
         db.commit()
-        try:
-            loop = asyncio.get_running_loop()
-        except RuntimeError:
-            logger.warning(
-                "Appointment %s rescheduled; notification skipped because no event loop is running.",
-                appointment_id,
-            )
-        else:
-            loop.create_task(_notify_patient_confirmed(patient_id, new_date, service))
+        _schedule_background_notification(
+            _notify_patient_confirmed(patient_id, new_date, service),
+            f"appointment reschedule {appointment_id}",
+        )
         return True
     except Exception as e:
         logger.error("Reschedule appointment error: %s", e)
