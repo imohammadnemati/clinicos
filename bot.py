@@ -28,7 +28,7 @@ from models import (
     AppointmentRequest, PipelineHistory, EscalationLog, RawMessage
 )
 from patient_agent import process_patient_message, shutdown_llm_provider
-from appointment_engine import create_appointment_request
+from appointment_engine import create_appointment_request, confirm_appointment
 from kpi_engine import get_kpi_summary
 from scheduler import start_scheduler
 from i18n import get_text
@@ -881,6 +881,60 @@ async def show_patient_appointments(update: Update, context: ContextTypes.DEFAUL
     finally:
         db.close()
 
+async def confirm_appointment_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Confirm a pending appointment request from an authorized clinic staff account."""
+    user_id = update.effective_user.id
+    role = get_user_role(user_id)
+    clinic_id = get_user_clinic_id(user_id)
+    if role not in ("owner", "doctor", "secretary") or clinic_id is None:
+        await update.effective_message.reply_text(
+            "You are not authorized to confirm appointments for this clinic."
+        )
+        return
+
+    if len(context.args) != 3:
+        await update.effective_message.reply_text(
+            "Usage: /confirm_appt REQUEST_ID YYYY-MM-DD HH:MM"
+        )
+        return
+
+    try:
+        request_id = int(context.args[0])
+        confirmed_date = datetime.strptime(
+            f"{context.args[1]} {context.args[2]}", "%Y-%m-%d %H:%M"
+        )
+    except (TypeError, ValueError):
+        await update.effective_message.reply_text(
+            "Invalid request. Use: /confirm_appt REQUEST_ID YYYY-MM-DD HH:MM"
+        )
+        return
+
+    db = SessionLocal()
+    try:
+        staff = db.query(Staff).filter(
+            Staff.telegram_id == user_id,
+            Staff.clinic_id == clinic_id,
+            Staff.role.in_(("owner", "doctor", "secretary")),
+        ).first()
+        if not staff:
+            await update.effective_message.reply_text(
+                "Your clinic staff identity could not be verified."
+            )
+            return
+        staff_id = staff.id
+    finally:
+        db.close()
+
+    if confirm_appointment(request_id, confirmed_date, staff_id):
+        await update.effective_message.reply_text(
+            f"Appointment request #{request_id} confirmed successfully."
+        )
+    else:
+        await update.effective_message.reply_text(
+            "The request could not be confirmed. It may be expired, already processed, or outside your clinic."
+        )
+
+
 # ========== Error Handler ==========
 async def error_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     logger.error(f"Exception: {context.error}", exc_info=context.error)
@@ -952,6 +1006,7 @@ def main():
 
     # Register handlers
     app.add_handler(CommandHandler("start", start))
+    app.add_handler(CommandHandler("confirm_appt", confirm_appointment_command))
     app.add_handler(CallbackQueryHandler(language_callback, pattern='^lang_'))
     app.add_handler(ConversationHandler(
         entry_points=[CallbackQueryHandler(staff_menu_callback, pattern='^staff_add_')],
