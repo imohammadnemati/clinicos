@@ -166,6 +166,86 @@ async def process_due_followups(now: Optional[datetime] = None, limit: int = 50)
         db.close()
 
 
+
+def generate_policy_followups(now: Optional[datetime] = None, limit: int = 500) -> dict:
+    """Create idempotent follow-ups from completed appointments and clinic windows.
+
+    FollowupWindow.days_after is measured from the appointment's scheduled date.
+    Existing tasks (including cancelled ones) are not recreated, preventing a
+    nightly job from resurrecting a task that staff deliberately cancelled.
+    """
+    from models import Appointment, FollowupWindow
+
+    now = now or datetime.utcnow()
+    limit = max(1, min(int(limit), 2000))
+    db = SessionLocal()
+    result = {"created": 0, "skipped": 0}
+    try:
+        candidates = (
+            db.query(Appointment, FollowupWindow)
+            .join(
+                FollowupWindow,
+                (FollowupWindow.clinic_id == Appointment.clinic_id)
+                & (FollowupWindow.service == Appointment.service),
+            )
+            .filter(
+                Appointment.status == "completed",
+                Appointment.appointment_date.isnot(None),
+                FollowupWindow.days_after >= 0,
+            )
+            .order_by(Appointment.id, FollowupWindow.id)
+            .limit(limit)
+            .all()
+        )
+        for appointment, window in candidates:
+            due_at = appointment.appointment_date + timedelta(days=window.days_after)
+            message = (
+                f"سلام، برای پیگیری وضعیت خدمت {appointment.service} "
+                "از کلینیک پیام می‌دهیم. اگر مایل هستید، پاسخ دهید تا همکاران "
+                "کلینیک راهنمایی‌تان کنند."
+            )
+            duplicate_query = db.query(FollowupTask).filter(
+                FollowupTask.clinic_id == appointment.clinic_id,
+                FollowupTask.patient_id == appointment.patient_id,
+                FollowupTask.due_at == due_at,
+                FollowupTask.message_text == message,
+            )
+            if appointment.lead_id is None:
+                duplicate_query = duplicate_query.filter(FollowupTask.lead_id.is_(None))
+            else:
+                duplicate_query = duplicate_query.filter(
+                    FollowupTask.lead_id == appointment.lead_id
+                )
+            if duplicate_query.first():
+                result["skipped"] += 1
+                continue
+            patient = db.query(Patient).filter(
+                Patient.id == appointment.patient_id,
+                Patient.clinic_id == appointment.clinic_id,
+                Patient.status == "active",
+            ).first()
+            if not patient:
+                result["skipped"] += 1
+                continue
+            db.add(FollowupTask(
+                clinic_id=appointment.clinic_id,
+                patient_id=appointment.patient_id,
+                lead_id=appointment.lead_id,
+                due_at=due_at,
+                message_text=message,
+                status="pending",
+                attempts=0,
+            ))
+            result["created"] += 1
+        db.commit()
+        return result
+    except Exception:
+        db.rollback()
+        logger.exception("Policy-based follow-up generation failed")
+        return result
+    finally:
+        db.close()
+
 def list_followups(clinic_id: int, status: Optional[str] = None, limit: int = 100):
     """List metadata for a clinic's queue; message bodies are intentionally omitted."""
     if not clinic_id:
