@@ -27,7 +27,7 @@ Telegram-first clinic AI assistant MVP.
 
 Recommended:
 - `REDIS_URL`
-- `GEMINI_MODEL` (defaults to `gemini-2.5-flash`)
+- `GEMINI_MODEL` (defaults to `gemini-3.8-flash`)
 - `GEMINI_MAX_TOKENS`
 - `GEMINI_TEMPERATURE`
 - `PDF_REPORT_ENABLED`
