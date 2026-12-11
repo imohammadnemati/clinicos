@@ -72,8 +72,7 @@ def test_ambiguous_patient_language_fails_closed():
 def test_identity_resolution_is_clinic_scoped():
     db = MagicMock()
     q = db.query.return_value.join.return_value.filter.return_value
-    q.filter_by.return_value.first.return_value = None
-    q.first.return_value = 42
+    q.filter_by.return_value.with_entities.return_value.distinct.return_value.all.return_value = [(42,)]
 
     with patch("identity_resolution.SessionLocal", return_value=db):
         from identity_resolution import find_patient_by_alias
