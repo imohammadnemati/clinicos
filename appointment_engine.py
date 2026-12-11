@@ -207,21 +207,29 @@ def cancel_appointment(
         appt = db.query(Appointment).filter_by(id=appointment_id).with_for_update().first()
         if not appt or appt.status != APPOINTMENT_SCHEDULED:
             return False
-        if clinic_id is None and staff_id is not None:
-            staff = db.query(Staff).filter_by(id=staff_id).first()
-            clinic_id = staff.clinic_id if staff else None
-        if clinic_id is None or appt.clinic_id != clinic_id:
+        # Cancellation is a privileged mutation: a clinic id alone is not
+        # proof of staff authorization. Always resolve the staff identity.
+        if staff_id is None:
+            logger.error("Appointment cancellation denied: missing staff identity")
+            return False
+        staff = db.query(Staff).filter(
+            Staff.id == staff_id,
+            Staff.clinic_id == appt.clinic_id,
+            Staff.role.in_(['owner', 'doctor', 'secretary']),
+        ).first()
+        if not staff:
+            logger.error("Appointment cancellation denied: staff/clinic mismatch")
+            return False
+        if clinic_id is not None and appt.clinic_id != clinic_id:
             logger.error("Appointment cancellation denied: clinic mismatch")
             return False
-        if staff_id is not None:
-            staff = db.query(Staff).filter(
-                Staff.id == staff_id,
-                Staff.clinic_id == appt.clinic_id,
-                Staff.role.in_(['owner', 'doctor', 'secretary']),
-            ).first()
-            if not staff:
-                logger.error("Appointment cancellation denied: staff/clinic mismatch")
-                return False
+        patient = db.query(Patient).filter(
+            Patient.id == appt.patient_id,
+            Patient.clinic_id == appt.clinic_id,
+        ).first()
+        if not patient:
+            logger.error("Appointment cancellation denied: patient/clinic mismatch")
+            return False
         appt.status = APPOINTMENT_CANCELLED
         lead = db.query(Lead).filter_by(
             id=appt.lead_id, clinic_id=appt.clinic_id
