@@ -4,7 +4,7 @@ All tables for CRM, patients, staff, leads, appointments, escalations, etc.
 Includes models for Facial Analysis feature.
 """
 
-from sqlalchemy import Column, Integer, String, Float, Boolean, DateTime, ForeignKey, Text, JSON, Index, Time
+from sqlalchemy import Column, Integer, BigInteger, String, Float, Boolean, DateTime, ForeignKey, Text, JSON, Index, Time
 from sqlalchemy.orm import declarative_base, relationship
 from datetime import datetime
 
@@ -17,6 +17,66 @@ class Clinic(Base):
     name = Column(String(200))
     subdomain = Column(String(100), unique=True)
     created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class PlatformUser(Base):
+    """Platform-level identity; deliberately separate from clinic Staff membership."""
+    __tablename__ = 'platform_users'
+    id = Column(Integer, primary_key=True)
+    telegram_id = Column(BigInteger, nullable=False, unique=True, index=True)
+    role = Column(String(30), nullable=False, default='clinic_user', server_default='clinic_user')
+    status = Column(String(20), nullable=False, default='active')
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+class ClinicMembership(Base):
+    """A person's explicit membership in a clinic; one person may belong to many clinics."""
+    __tablename__ = 'clinic_memberships'
+    id = Column(Integer, primary_key=True)
+    platform_user_id = Column(Integer, ForeignKey('platform_users.id'), nullable=False, index=True)
+    clinic_id = Column(Integer, ForeignKey('clinics.id'), nullable=False, index=True)
+    role = Column(String(30), nullable=False)
+    status = Column(String(20), nullable=False, default='active')
+    invited_by_platform_user_id = Column(Integer, ForeignKey('platform_users.id'), nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    __table_args__ = (
+        Index('uq_clinic_membership_user_clinic', 'platform_user_id', 'clinic_id', unique=True),
+    )
+
+
+class ClinicBot(Base):
+    """One dedicated Telegram bot identity per clinic; credentials are encrypted at rest."""
+    __tablename__ = 'clinic_bots'
+    id = Column(Integer, primary_key=True)
+    clinic_id = Column(Integer, ForeignKey('clinics.id'), nullable=False, unique=True, index=True)
+    telegram_bot_id = Column(BigInteger, nullable=False, unique=True, index=True)
+    username = Column(String(100), nullable=False)
+    display_name = Column(String(200), nullable=True)
+    token_ciphertext = Column(Text, nullable=False)
+    webhook_secret_ciphertext = Column(Text, nullable=True)
+    webhook_secret_hash = Column(String(64), nullable=True)
+    encryption_key_version = Column(Integer, nullable=False, default=1)
+    status = Column(String(20), nullable=False, default='pending')
+    last_verified_at = Column(DateTime, nullable=True)
+    last_error_code = Column(String(80), nullable=True)
+    created_by_platform_user_id = Column(Integer, ForeignKey('platform_users.id'), nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+class PlatformAuditLog(Base):
+    """Append-only audit record for platform-level and cross-tenant actions."""
+    __tablename__ = 'platform_audit_logs'
+    id = Column(Integer, primary_key=True)
+    actor_platform_user_id = Column(Integer, ForeignKey('platform_users.id'), nullable=True)
+    clinic_id = Column(Integer, ForeignKey('clinics.id'), nullable=True, index=True)
+    action = Column(String(100), nullable=False)
+    target_type = Column(String(50), nullable=False)
+    target_id = Column(String(100), nullable=True)
+    request_id = Column(String(100), nullable=True)
+    metadata_json = Column(JSON, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
 
 
 class Staff(Base):
@@ -247,6 +307,11 @@ class KnowledgeItem(Base):
     success_rate = Column(Float, default=0.0)
     created_at = Column(DateTime, default=datetime.utcnow)
     approved_by = Column(Integer, ForeignKey('staff.id'), nullable=True)
+    # AI-created knowledge remains pending until an authorized staff member approves it.
+    status = Column(String(20), nullable=False, default='pending', server_default='pending', index=True)
+    source_count = Column(Integer, nullable=False, default=1, server_default='1')
+    last_seen_at = Column(DateTime, nullable=True)
+    language = Column(String(10), nullable=False, default='fa', server_default='fa')
 
 
 class DoctorEdit(Base):
@@ -336,6 +401,22 @@ class ClinicWorkingHours(Base):
     start_time = Column(Time)
     end_time = Column(Time)
     active_timeout_minutes = Column(Integer, default=30)
+
+
+class FollowupTask(Base):
+    """Clinic-scoped, auditable patient follow-up queue item."""
+    __tablename__ = 'followup_tasks'
+    id = Column(Integer, primary_key=True)
+    clinic_id = Column(Integer, ForeignKey('clinics.id'), nullable=False, index=True)
+    patient_id = Column(Integer, ForeignKey('patients.id'), nullable=False, index=True)
+    lead_id = Column(Integer, ForeignKey('leads.id'), nullable=True, index=True)
+    due_at = Column(DateTime, nullable=False, index=True)
+    message_text = Column(Text, nullable=False)
+    status = Column(String(20), nullable=False, default='pending', index=True)
+    attempts = Column(Integer, nullable=False, default=0)
+    last_error = Column(Text, nullable=True)
+    sent_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
 
 
 class FollowupWindow(Base):

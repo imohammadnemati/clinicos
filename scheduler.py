@@ -6,6 +6,7 @@ No LLM dependencies – all tasks call existing business logic modules.
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
+from apscheduler.triggers.interval import IntervalTrigger
 from datetime import datetime, timedelta
 import logging
 from lost_lead_recovery import recover_lost_leads
@@ -13,6 +14,7 @@ from appointment_engine import send_reminders, check_no_shows
 from kpi_engine import calculate_daily_kpi
 from database import SessionLocal
 from models import Clinic
+from followup_engine import process_due_followups, generate_policy_followups
 
 logger = logging.getLogger(__name__)
 
@@ -37,6 +39,13 @@ async def nightly_jobs():
         logger.info("✅ Lost lead recovery completed.")
     except Exception as e:
         logger.error(f"❌ Lost lead recovery failed: {e}")
+
+    # 2. Generate and process consent-gated patient follow-ups
+    try:
+        generated = generate_policy_followups()
+        logger.info("Policy follow-ups generated: %s", generated)
+    except Exception as e:
+        logger.error("Follow-up processing failed: %s", e)
 
     # 2. Send appointment reminders
     try:
@@ -67,12 +76,31 @@ async def nightly_jobs():
     logger.info("✅ Nightly jobs finished.")
 
 
+
+async def followup_queue_job():
+    """Dispatch due follow-ups every five minutes, independently of nightly jobs."""
+    try:
+        result = await process_due_followups()
+        logger.info("Follow-up queue processed: %s", result)
+    except Exception as e:
+        logger.error("Follow-up queue job failed: %s", e)
+
+
+
 def init_scheduler():
     """Initialize the scheduler by adding the nightly job (does not start it)."""
     sched = get_scheduler()
     if not sched.get_job("nightly_jobs"):
         sched.add_job(nightly_jobs, CronTrigger(hour=2, minute=0), id="nightly_jobs")
-        logger.info("Nightly job added to scheduler.")
+    if not sched.get_job("followup_queue"):
+        sched.add_job(
+            followup_queue_job,
+            IntervalTrigger(minutes=5),
+            id="followup_queue",
+            max_instances=1,
+            coalesce=True,
+        )
+    logger.info("Nightly and five-minute follow-up jobs added to scheduler.")
 
 
 def start_scheduler():
@@ -82,6 +110,14 @@ def start_scheduler():
         # Ensure job exists (idempotent)
         if not sched.get_job("nightly_jobs"):
             sched.add_job(nightly_jobs, CronTrigger(hour=2, minute=0), id="nightly_jobs")
+        if not sched.get_job("followup_queue"):
+            sched.add_job(
+                followup_queue_job,
+                IntervalTrigger(minutes=5),
+                id="followup_queue",
+                max_instances=1,
+                coalesce=True,
+            )
         sched.start()
         logger.info("⏰ Scheduler started.")
 

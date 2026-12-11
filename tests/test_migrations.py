@@ -23,8 +23,13 @@ def test_initial_migration_creates_schema_and_version_table(tmp_path):
             assert "clinics" in tables
             assert "patients" in tables
             assert "appointments" in tables
+            assert "followup_tasks" in tables
+            assert "platform_users" in tables
+            assert "clinic_memberships" in tables
+            assert "clinic_bots" in tables
+            assert "platform_audit_logs" in tables
             assert "alembic_version" in tables
-            assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == "20261211_0001"
+            assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == "20261211_0005"
     finally:
         engine.dispose()
 
@@ -35,7 +40,10 @@ def test_initial_migration_preserves_existing_legacy_data(tmp_path):
         from models import Base, Clinic
 
         with engine.begin() as connection:
-            Base.metadata.create_all(bind=connection)
+            Base.metadata.create_all(
+                bind=connection,
+                tables=[table for table in Base.metadata.sorted_tables if table.name != "followup_tasks"],
+            )
             connection.execute(
                 Clinic.__table__.insert().values(name="Legacy Clinic", subdomain="legacy-clinic")
             )
@@ -44,6 +52,42 @@ def test_initial_migration_preserves_existing_legacy_data(tmp_path):
                 text("SELECT name FROM clinics WHERE subdomain = 'legacy-clinic'")
             ).scalar_one()
             assert row == "Legacy Clinic"
-            assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == "20261211_0001"
+            assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == "20261211_0005"
+    finally:
+        engine.dispose()
+
+
+
+def test_faq_migration_upgrades_legacy_knowledge_table(tmp_path):
+    engine = create_engine(f"sqlite:///{tmp_path / 'legacy_faq.db'}")
+    try:
+        with engine.begin() as connection:
+            connection.execute(text("CREATE TABLE clinics (id INTEGER PRIMARY KEY, name VARCHAR(200), subdomain VARCHAR(100), created_at DATETIME)"))
+            connection.execute(text("CREATE TABLE staff (id INTEGER PRIMARY KEY, clinic_id INTEGER, telegram_id INTEGER, name VARCHAR(200), role VARCHAR(50), language VARCHAR(10), invited_by INTEGER, created_at DATETIME)"))
+            connection.execute(text("""
+                CREATE TABLE knowledge_items (
+                    id INTEGER PRIMARY KEY,
+                    clinic_id INTEGER,
+                    question_text TEXT,
+                    answer_text TEXT,
+                    service VARCHAR(50),
+                    version INTEGER,
+                    effective_date DATETIME,
+                    expires_at DATETIME,
+                    usage_count INTEGER,
+                    success_rate FLOAT,
+                    created_at DATETIME,
+                    approved_by INTEGER
+                )
+            """))
+            connection.execute(text("INSERT INTO knowledge_items (id, clinic_id, question_text, answer_text, approved_by) VALUES (1, 1, 'سؤال قدیمی', 'پاسخ تأییدشده', 1)"))
+            connection.execute(text("CREATE TABLE alembic_version (version_num VARCHAR(32) NOT NULL PRIMARY KEY)"))
+            connection.execute(text("INSERT INTO alembic_version (version_num) VALUES ('20261211_0002')"))
+            _upgrade(connection)
+            row = connection.execute(text(
+                "SELECT status, source_count, language FROM knowledge_items WHERE id = 1"
+            )).one()
+            assert tuple(row) == ("approved", 1, "fa")
+            assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == "20261211_0005"
     finally:
         engine.dispose()

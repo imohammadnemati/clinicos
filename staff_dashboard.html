@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="fa" dir="rtl"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#101a2a"><title>Clinicos | پنل کلینیک</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+:root{color-scheme:dark;--bg:#0b1220;--panel:#131f31;--line:#26364d;--muted:#9aabc1;--text:#edf3fb;--accent:#65d5bd;--danger:#ff8c8c}
+*{box-sizing:border-box}body{margin:0;background:linear-gradient(145deg,#101d30,#0b1220 55%);color:var(--text);font-family:Tahoma,Arial,sans-serif;line-height:1.7}
+main{max-width:980px;margin:auto;padding:22px 16px 48px}.top{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:22px}
+h1{font-size:22px;margin:0}h2{font-size:16px;margin:0 0 12px}.sub,.meta{color:var(--muted);font-size:12px}.pill{border:1px solid var(--line);border-radius:999px;padding:4px 10px;color:var(--accent);font-size:12px}
+.grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}.card{background:rgba(19,31,49,.94);border:1px solid var(--line);border-radius:16px;padding:15px;margin-bottom:12px}
+.metric{font-size:25px;font-weight:700;direction:ltr;text-align:right}.metric-label{font-size:12px;color:var(--muted)}.section{margin-top:22px}.toolbar,.actions{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}
+button{font:inherit;border:1px solid var(--line);background:#1b2b42;color:var(--text);border-radius:10px;padding:8px 12px;cursor:pointer}button.primary{background:#164b4a;border-color:#267c73}button.danger,.error{color:var(--danger)}
+.item{padding:12px 0;border-top:1px solid var(--line)}.item:first-child{border-top:0}.item-title{font-weight:600}.empty{color:var(--muted);padding:14px 0}
+@media(max-width:620px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}.top{align-items:flex-start}}
+</style></head><body><main>
+<header class="top"><div><h1>Clinicos</h1><div class="sub">پنل عملیات کلینیک</div></div><span class="pill" id="role">در حال احراز هویت</span></header>
+<div id="notice" class="sub">در حال دریافت امن اطلاعات…</div>
+<section class="section"><h2>نمای کلی</h2><div class="grid" id="metrics"></div></section>
+<section class="section card"><h2>پیگیری‌ها</h2><div class="toolbar"><button data-followups="pending" class="primary">در انتظار</button><button data-followups="failed">ناموفق</button></div><div id="followups" class="empty">در حال بارگذاری…</div></section>
+<section class="section card"><h2>بانک سؤالات پرتکرار</h2><div class="toolbar"><button data-faqs="pending" class="primary">در انتظار تأیید</button><button data-faqs="approved">تأییدشده</button></div><div id="faqs" class="empty">در حال بارگذاری…</div></section>
+<section class="section card"><h2>گزارش هفتگی</h2><div id="report" class="empty">در حال بارگذاری…</div></section>
+</main><script>
+(function(){
+const tg=window.Telegram&&window.Telegram.WebApp, initData=tg?tg.initData:"", headers={"Authorization":"tma "+initData};
+const notice=document.getElementById("notice");let role="";
+if(tg){tg.ready();tg.expand();}
+function node(tag,cls,value){const n=document.createElement(tag);if(cls)n.className=cls;if(value!==undefined)n.textContent=String(value);return n;}
+async function api(path,options){options=options||{};const r=await fetch(path,Object.assign({},options,{headers:Object.assign({},headers,options.headers||{})}));if(!r.ok)throw new Error(r.status===401?"نشست تلگرام معتبر یا فعال نیست.":r.status===403?"دسترسی کافی ندارید.":"خطا در دریافت اطلاعات ("+r.status+")");return r.json();}
+function errorAt(id,e){const root=document.getElementById(id);root.replaceChildren(node("div","error",e.message));}
+function metrics(b){const rows=[["درخواست نوبت",b.appointment_requests_count],["ارجاع انسانی",b.human_handoffs_count],["پیگیری در انتظار",b.followups_pending],["پیگیری ناموفق",b.followups_failed],["سؤالات در انتظار",b.faq_candidates_pending]];const root=document.getElementById("metrics");root.replaceChildren();rows.forEach(x=>{const c=node("div","card");c.append(node("div","metric",x[1]||0),node("div","metric-label",x[0]));root.append(c);});}
+async function loadFollowups(status){const root=document.getElementById("followups");root.textContent="در حال بارگذاری…";try{const d=await api("/api/v1/followups?status="+encodeURIComponent(status));root.replaceChildren();if(!d.items.length){root.append(node("div","empty","موردی وجود ندارد."));return;}d.items.forEach(x=>{const row=node("div","item");row.append(node("div","item-title","پیگیری #"+x.id+" · بیمار #"+x.patient_id),node("div","meta","موعد: "+(x.due_at||"—")+" · وضعیت: "+x.status));if(x.status==="pending"){const btn=node("button","danger","لغو پیگیری");btn.addEventListener("click",async()=>{btn.disabled=true;try{await api("/api/v1/followups/"+x.id+"/cancel",{method:"POST"});loadFollowups(status);}catch(e){btn.disabled=false;errorAt("followups",e);}});const a=node("div","actions");a.append(btn);row.append(a);}root.append(row);});}catch(e){errorAt("followups",e);}}
+async function loadFaqs(status){const root=document.getElementById("faqs");root.textContent="در حال بارگذاری…";try{const d=await api("/api/v1/faqs?status="+encodeURIComponent(status));root.replaceChildren();if(!d.items.length){root.append(node("div","empty","موردی وجود ندارد."));return;}d.items.forEach(x=>{const row=node("div","item");row.append(node("div","item-title",x.question),node("div","meta","خدمت: "+(x.service||"عمومی")+" · تکرار: "+x.source_count),node("p","",x.answer));if(status==="pending"&&(role==="owner"||role==="doctor")){const a=node("div","actions");["approve","reject"].forEach(action=>{const b=node("button",action==="approve"?"primary":"danger",action==="approve"?"تأیید":"رد");b.addEventListener("click",async()=>{b.disabled=true;try{await api("/api/v1/faqs/"+x.id+"/"+action,{method:"POST"});loadFaqs(status);}catch(e){b.disabled=false;errorAt("faqs",e);}});a.append(b);});row.append(a);}root.append(row);});}catch(e){errorAt("faqs",e);}}
+async function start(){if(!initData){notice.textContent="این پنل باید از داخل ربات تلگرام باز شود.";return;}try{const d=await api("/api/v1/dashboard");role=d.role;document.getElementById("role").textContent=({owner:"مدیر کلینیک",doctor:"پزشک",secretary:"منشی"})[role]||role;metrics(d.briefing);const c=d.weekly_report.current,r=document.getElementById("report");r.replaceChildren(node("div","item-title","از "+d.weekly_report.period_start+" تا "+d.weekly_report.period_end),node("p","","سرنخ‌ها: "+c.leads+" · رزروها: "+c.booked+" · تکمیل‌شده: "+c.completed),node("p","","درآمد ثبت‌شده: "+Number(c.revenue||0).toLocaleString("fa-IR")),node("p","meta","نرخ تبدیل: "+c.conversion_rate+"٪ · روزهای دارای داده: "+c.days_with_data));notice.textContent="اطلاعات کلینیک دریافت شد.";await Promise.all([loadFollowups("pending"),loadFaqs("pending")]);}catch(e){notice.textContent=e.message;notice.className="error";}}
+document.querySelectorAll("[data-followups]").forEach(b=>b.addEventListener("click",()=>loadFollowups(b.dataset.followups)));document.querySelectorAll("[data-faqs]").forEach(b=>b.addEventListener("click",()=>loadFaqs(b.dataset.faqs)));start();
+})();
+</script></body></html>

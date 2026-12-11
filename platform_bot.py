@@ -1,0 +1,229 @@
+"""Telegram UI handlers for Platform Owner clinic administration."""
+import logging
+import re
+
+from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo
+from telegram.ext import CommandHandler, CallbackQueryHandler, ConversationHandler, MessageHandler, filters, ContextTypes
+
+from database import SessionLocal
+from config import WEBAPP_URL
+from platform_admin import PlatformAuthorizationError, PlatformAdminValidationError, list_clinics, get_clinic_overview, create_clinic, authorize_clinic_bot_management
+
+logger = logging.getLogger(__name__)
+PLATFORM_CLINICS_BUTTON = "🏥 مدیریت کلینیک‌ها"
+CLINIC_NAME, CLINIC_SLUG, CLINIC_OWNER = range(70, 73)
+
+
+def _clinic_list_markup(clinics):
+    rows = [
+        [InlineKeyboardButton(f"{item['name']} · {item['bot_status']}", callback_data=f"platform_clinic:{item['clinic_id']}")]
+        for item in clinics
+    ]
+    rows.append([InlineKeyboardButton("➕ افزودن کلینیک", callback_data="platform_add_clinic")])
+    return InlineKeyboardMarkup(rows)
+
+
+async def show_platform_clinics(update: Update, actor_id: int):
+    db = SessionLocal()
+    try:
+        clinics = list_clinics(db, actor_id)
+    except PlatformAuthorizationError:
+        if update.callback_query:
+            await update.callback_query.edit_message_text("⛔ دسترسی مدیر مرکزی Clinicos تأیید نشد.")
+        else:
+            await update.effective_message.reply_text("⛔ این بخش فقط برای مدیر مرکزی Clinicos فعال است.")
+        return
+    finally:
+        db.close()
+
+    message = "🏥 مدیریت مرکزی کلینیک‌ها\n\n" + f"تعداد کلینیک‌های ثبت‌شده: {len(clinics)}\n" + "برای مشاهده وضعیت و آمار هر کلینیک، آن را انتخاب کن."
+    markup = _clinic_list_markup(clinics)
+    if update.callback_query:
+        await update.callback_query.edit_message_text(message, reply_markup=markup)
+    else:
+        await update.effective_message.reply_text(message, reply_markup=markup)
+
+
+async def platform_clinics_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await show_platform_clinics(update, update.effective_user.id)
+
+
+async def clinic_selected(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    await query.answer()
+    try:
+        clinic_id = int(query.data.split(":", 1)[1])
+    except (ValueError, IndexError):
+        await query.edit_message_text("شناسه کلینیک معتبر نیست.")
+        return
+    db = SessionLocal()
+    try:
+        overview = get_clinic_overview(db, update.effective_user.id, clinic_id)
+    except PlatformAuthorizationError:
+        await query.edit_message_text("⛔ دسترسی مدیر مرکزی Clinicos تأیید نشد.")
+        return
+    except PlatformAdminValidationError:
+        await query.edit_message_text("کلینیک موردنظر پیدا نشد.")
+        return
+    finally:
+        db.close()
+
+    bot = overview["bot"]
+    bot_label = f"@{bot['username']}" if bot.get("username") else "متصل نیست"
+    lines = [
+        f"🏥 {overview['name']}", "", f"شناسه: {overview['clinic_id']}",
+        f"زیردامنه: {overview['subdomain'] or 'تنظیم نشده'}",
+        f"وضعیت ربات: {bot['status']}", f"نام ربات: {bot_label}", "",
+        "📊 آمار عملیاتی", f"کارمندان: {overview['staff_count']}",
+        f"بیماران: {overview['patient_count']}", f"لیدها: {overview['lead_count']}",
+        f"نوبت‌ها: {overview['appointment_count']}",
+        f"درخواست نوبت در انتظار: {overview['pending_appointment_requests']}",
+        f"پیگیری‌های در انتظار: {overview['pending_followups']}",
+        f"FAQهای در انتظار تأیید: {overview['pending_faqs']}", "",
+        "این نما فقط آمار تجمیعی را نمایش می‌دهد؛ دسترسی به پرونده‌های پزشکی نیازمند مجوز جداگانه و ثبت در گزارش ممیزی است.",
+    ]
+    buttons = []
+    if WEBAPP_URL:
+        connect_url = WEBAPP_URL.rstrip("/") + f"/connect-bot?clinic_id={clinic_id}"
+        buttons.append([InlineKeyboardButton("🔗 اتصال ربات اختصاصی", web_app=WebAppInfo(url=connect_url))])
+    buttons.append([InlineKeyboardButton("⬅️ بازگشت به فهرست کلینیک‌ها", callback_data="platform_clinics_back")])
+    await query.edit_message_text("\n".join(lines), reply_markup=InlineKeyboardMarkup(buttons))
+
+
+async def clinics_back(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    await query.answer()
+    await show_platform_clinics(update, update.effective_user.id)
+
+
+def _cancel_markup():
+    return InlineKeyboardMarkup([[InlineKeyboardButton("لغو", callback_data="platform_cancel_add")]])
+
+
+async def add_clinic_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    await query.answer()
+    db = SessionLocal()
+    try:
+        list_clinics(db, update.effective_user.id)
+    except PlatformAuthorizationError:
+        await query.edit_message_text("⛔ دسترسی مدیر مرکزی Clinicos تأیید نشد.")
+        return ConversationHandler.END
+    finally:
+        db.close()
+    context.user_data["platform_new_clinic"] = {}
+    await query.edit_message_text("نام کلینیک جدید را وارد کن:", reply_markup=_cancel_markup())
+    return CLINIC_NAME
+
+
+async def add_clinic_name(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    name = update.message.text.strip()
+    if not 2 <= len(name) <= 200:
+        await update.message.reply_text("نام کلینیک باید بین ۲ تا ۲۰۰ کاراکتر باشد.")
+        return CLINIC_NAME
+    context.user_data.setdefault("platform_new_clinic", {})["name"] = name
+    await update.message.reply_text("زیردامنه انگلیسی کلینیک را وارد کن؛ مثال: clinic-a", reply_markup=_cancel_markup())
+    return CLINIC_SLUG
+
+
+async def add_clinic_slug(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    slug = update.message.text.strip().lower()
+    if not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", slug):
+        await update.message.reply_text("زیردامنه معتبر نیست. فقط حروف کوچک انگلیسی، عدد و خط تیره داخلی مجاز است.")
+        return CLINIC_SLUG
+    context.user_data.setdefault("platform_new_clinic", {})["subdomain"] = slug
+    await update.message.reply_text("شناسه عددی تلگرام پزشک مالک کلینیک را وارد کن:", reply_markup=_cancel_markup())
+    return CLINIC_OWNER
+
+
+async def add_clinic_owner(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    try:
+        owner_id = int(update.message.text.strip())
+        if owner_id <= 0:
+            raise ValueError
+    except ValueError:
+        await update.message.reply_text("شناسه تلگرام باید یک عدد مثبت باشد.")
+        return CLINIC_OWNER
+    values = context.user_data.get("platform_new_clinic") or {}
+    db = SessionLocal()
+    try:
+        result = create_clinic(db, update.effective_user.id, values.get("name", ""), values.get("subdomain", ""), owner_id)
+    except PlatformAuthorizationError:
+        await update.message.reply_text("⛔ دسترسی مدیر مرکزی Clinicos تأیید نشد.")
+        return ConversationHandler.END
+    except PlatformAdminValidationError as exc:
+        await update.message.reply_text(f"❌ {exc}\nبرای شروع دوباره از /clinics استفاده کن.")
+        return ConversationHandler.END
+    except Exception:
+        logger.exception("Platform clinic creation failed")
+        await update.message.reply_text("ثبت کلینیک انجام نشد. لطفاً بعداً دوباره تلاش کن.")
+        return ConversationHandler.END
+    finally:
+        db.close()
+    context.user_data.pop("platform_new_clinic", None)
+    await update.message.reply_text(
+        "✅ کلینیک با موفقیت ثبت شد.\n"
+        f"نام: {result['name']}\nشناسه: {result['clinic_id']}\n"
+        f"زیردامنه: {result['subdomain']}\nمالک تلگرام: {result['owner_telegram_id']}\n\n"
+        "اتصال ربات اختصاصی و فعال‌سازی دسترسی عملیاتی مالک در مرحله بعد انجام می‌شود."
+    )
+    await show_platform_clinics(update, update.effective_user.id)
+    return ConversationHandler.END
+
+
+async def cancel_add_clinic(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    context.user_data.pop("platform_new_clinic", None)
+    if update.callback_query:
+        await update.callback_query.answer()
+        await update.callback_query.edit_message_text("ثبت کلینیک لغو شد.")
+    else:
+        await update.effective_message.reply_text("ثبت کلینیک لغو شد.")
+    return ConversationHandler.END
+
+
+
+async def connect_bot_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Open the secure bot-token form for a clinic owner or Platform Owner."""
+    if not context.args or len(context.args) != 1:
+        await update.effective_message.reply_text("روش استفاده: /connect_bot شناسه_کلینیک")
+        return
+    try:
+        clinic_id = int(context.args[0])
+    except ValueError:
+        await update.effective_message.reply_text("شناسه کلینیک معتبر نیست.")
+        return
+    db = SessionLocal()
+    try:
+        authorize_clinic_bot_management(db, update.effective_user.id, clinic_id)
+    except PlatformAuthorizationError:
+        await update.effective_message.reply_text("⛔ فقط مالک همین کلینیک یا مدیر مرکزی می‌تواند ربات آن را متصل کند.")
+        return
+    finally:
+        db.close()
+    if not WEBAPP_URL:
+        await update.effective_message.reply_text("پنل اتصال ربات هنوز پیکربندی نشده است.")
+        return
+    url = WEBAPP_URL.rstrip("/") + f"/connect-bot?clinic_id={clinic_id}"
+    await update.effective_message.reply_text(
+        "برای اتصال ربات اختصاصی، فرم امن زیر را باز کن. توکن فقط در فرم HTTPS دریافت و رمزنگاری می‌شود؛ آن را در پیام چت ارسال نکن.",
+        reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔐 اتصال امن ربات", web_app=WebAppInfo(url=url))]]),
+    )
+
+
+def register_platform_handlers(app):
+    app.add_handler(CommandHandler("clinics", platform_clinics_command))
+    app.add_handler(CommandHandler("connect_bot", connect_bot_command))
+    app.add_handler(ConversationHandler(
+        entry_points=[CallbackQueryHandler(add_clinic_start, pattern=r"^platform_add_clinic$")],
+        states={
+            CLINIC_NAME: [MessageHandler(filters.TEXT & ~filters.COMMAND, add_clinic_name)],
+            CLINIC_SLUG: [MessageHandler(filters.TEXT & ~filters.COMMAND, add_clinic_slug)],
+            CLINIC_OWNER: [MessageHandler(filters.TEXT & ~filters.COMMAND, add_clinic_owner)],
+        },
+        fallbacks=[
+            CallbackQueryHandler(cancel_add_clinic, pattern=r"^platform_cancel_add$"),
+            CommandHandler("cancel", cancel_add_clinic),
+        ],
+    ))
+    app.add_handler(CallbackQueryHandler(clinic_selected, pattern=r"^platform_clinic:"))
+    app.add_handler(CallbackQueryHandler(clinics_back, pattern=r"^platform_clinics_back$"))
