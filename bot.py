@@ -460,6 +460,10 @@ async def appointment_confirm_callback(update: Update, context: ContextTypes.DEF
             db.add(lead)
             db.commit()
         request_id = create_appointment_request(lead.id, suggested_datetime)
+        if request_id is None:
+            await query.edit_message_text(get_text("appt_booking_error", lang))
+            return ConversationHandler.END
+
         await query.edit_message_text(
             get_text("appt_booking_success", lang).format(request_id=request_id)
         )
