@@ -241,3 +241,65 @@ def test_postgres_no_show_skips_cross_tenant_patient_and_updates_valid_patient(
     assert valid.status == service.APPOINTMENT_NO_SHOW
     assert valid.no_show is True
     db.close()
+
+
+
+def test_postgres_reminder_window_uses_runtime_configuration(pg_sessions, clinic_data, monkeypatch):
+    import appointment_engine as service
+
+    db = pg_sessions()
+    appointment = Appointment(
+        clinic_id=clinic_data["clinic_a"], lead_id=clinic_data["lead"],
+        patient_id=clinic_data["patient"], service="botox",
+        appointment_date=datetime.utcnow() + timedelta(hours=2),
+        status="scheduled", reminder_sent=False, no_show=False,
+    )
+    db.add(appointment)
+    db.commit()
+    appointment_id = appointment.id
+    db.close()
+
+    async def unexpected_send(*args, **kwargs):
+        pytest.fail("Reminder outside configured window must not be sent")
+
+    monkeypatch.setattr(service, "DEFAULT_REMINDER_HOURS", 1)
+    with _patch_service_db(pg_sessions), \
+         patch.object(service, "send_telegram_message", side_effect=unexpected_send):
+        asyncio.run(service.send_reminders())
+
+    db = pg_sessions()
+    assert db.get(Appointment, appointment_id).reminder_sent is False
+    db.close()
+
+
+def test_postgres_reminder_never_sends_to_cross_tenant_patient(pg_sessions, clinic_data):
+    import appointment_engine as service
+
+    db = pg_sessions()
+    other_patient = db.get(Patient, clinic_data["other_patient"])
+    alias = PatientAlias(
+        patient_id=other_patient.id, platform="telegram",
+        external_user_id=str(800000000 + int(uuid.uuid4().int % 100000000)),
+    )
+    appointment = Appointment(
+        clinic_id=clinic_data["clinic_a"], lead_id=clinic_data["lead"],
+        patient_id=other_patient.id, service="filler",
+        appointment_date=datetime.utcnow() + timedelta(hours=2),
+        status="scheduled", reminder_sent=False, no_show=False,
+    )
+    db.add_all([alias, appointment])
+    db.commit()
+    appointment_id = appointment.id
+    db.close()
+
+    async def unexpected_send(*args, **kwargs):
+        pytest.fail("Cross-tenant appointment must never trigger a Telegram message")
+
+    with _patch_service_db(pg_sessions), \
+         patch.object(service, "send_telegram_message", side_effect=unexpected_send):
+        asyncio.run(service.send_reminders())
+
+    db = pg_sessions()
+    persisted = db.get(Appointment, appointment_id)
+    assert persisted.reminder_sent is False
+    db.close()
