@@ -47,6 +47,14 @@ def _is_future_date(date: datetime) -> bool:
     """Check if date is in the future (with a 5‑minute buffer)."""
     return date > (datetime.utcnow() + timedelta(minutes=5))
 
+async def _run_notification_safely(coro, operation: str) -> None:
+    """Consume and log notification failures so background tasks never leak exceptions."""
+    try:
+        await coro
+    except Exception:
+        logger.exception("Background notification failed for %s", operation)
+
+
 def _schedule_background_notification(coro, operation: str) -> bool:
     """Schedule a best-effort coroutine without changing a committed operation's result."""
     try:
@@ -59,7 +67,7 @@ def _schedule_background_notification(coro, operation: str) -> bool:
         )
         return False
     try:
-        loop.create_task(coro)
+        loop.create_task(_run_notification_safely(coro, operation))
         return True
     except Exception:
         coro.close()
