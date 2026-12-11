@@ -247,3 +247,48 @@ def test_owner_account_cannot_be_removed_by_staff_callback():
     db.commit.assert_not_called()
     query.edit_message_text.assert_awaited_once()
 
+def test_unauthorized_user_cannot_confirm_appointment_request():
+    import asyncio
+    from unittest.mock import AsyncMock, MagicMock
+    from bot import confirm_appointment_command
+
+    message = MagicMock()
+    message.reply_text = AsyncMock()
+    update = MagicMock(effective_user=MagicMock(id=555), effective_message=message)
+    context = MagicMock(args=["12", "2030-01-01", "10:00"])
+
+    with patch("bot.get_user_role", return_value="patient"), \
+         patch("bot.get_user_clinic_id", return_value=7), \
+         patch("bot.SessionLocal") as session, \
+         patch("bot.confirm_appointment") as confirm:
+        asyncio.run(confirm_appointment_command(update, context))
+
+    session.assert_not_called()
+    confirm.assert_not_called()
+    message.reply_text.assert_awaited_once()
+
+
+def test_staff_confirmation_uses_verified_clinic_staff_id():
+    import asyncio
+    from unittest.mock import AsyncMock, MagicMock
+    from bot import confirm_appointment_command
+
+    message = MagicMock()
+    message.reply_text = AsyncMock()
+    update = MagicMock(effective_user=MagicMock(id=555), effective_message=message)
+    context = MagicMock(args=["12", "2030-01-01", "10:00"])
+    staff = MagicMock(id=44)
+    db = MagicMock()
+    db.query.return_value.filter.return_value.first.return_value = staff
+
+    with patch("bot.get_user_role", return_value="doctor"), \
+         patch("bot.get_user_clinic_id", return_value=7), \
+         patch("bot.SessionLocal", return_value=db), \
+         patch("bot.confirm_appointment", return_value=True) as confirm:
+        asyncio.run(confirm_appointment_command(update, context))
+
+    confirm.assert_called_once()
+    assert confirm.call_args.args[0] == 12
+    assert confirm.call_args.args[2] == 44
+    message.reply_text.assert_awaited_once()
+
