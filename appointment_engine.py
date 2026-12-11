@@ -248,6 +248,57 @@ def cancel_appointment(
     finally:
         db.close()
 
+def reschedule_appointment(
+    appointment_id: int,
+    new_date: datetime,
+    staff_id: int,
+    clinic_id: int,
+) -> bool:
+    """Reschedule a scheduled appointment after verifying staff, clinic and patient."""
+    if clinic_id is None or not _is_future_date(new_date):
+        return False
+    db = SessionLocal()
+    try:
+        appt = db.query(Appointment).filter_by(
+            id=appointment_id, clinic_id=clinic_id
+        ).with_for_update().first()
+        if not appt or appt.status != APPOINTMENT_SCHEDULED:
+            return False
+        staff = db.query(Staff).filter(
+            Staff.id == staff_id,
+            Staff.clinic_id == clinic_id,
+            Staff.role.in_(["owner", "doctor", "secretary"]),
+        ).first()
+        if not staff:
+            return False
+        patient = db.query(Patient).filter(
+            Patient.id == appt.patient_id,
+            Patient.clinic_id == clinic_id,
+        ).first()
+        if not patient:
+            return False
+        duplicate = db.query(Appointment).filter(
+            Appointment.clinic_id == clinic_id,
+            Appointment.patient_id == appt.patient_id,
+            Appointment.appointment_date == new_date,
+            Appointment.status == APPOINTMENT_SCHEDULED,
+            Appointment.id != appointment_id,
+        ).first()
+        if duplicate:
+            return False
+        appt.appointment_date = new_date
+        appt.reminder_sent = False
+        db.commit()
+        asyncio.create_task(_notify_patient_confirmed(appt.patient_id, new_date, appt.service))
+        return True
+    except Exception as e:
+        logger.error("Reschedule appointment error: %s", e)
+        db.rollback()
+        return False
+    finally:
+        db.close()
+
+
 def complete_appointment(
     appointment_id: int,
     revenue: Optional[float] = None,
