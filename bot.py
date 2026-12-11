@@ -1565,7 +1565,11 @@ def main():
             STAFF_CONFIRM: [MessageHandler(filters.TEXT & ~filters.COMMAND, add_staff_confirm)]
         },
         fallbacks=[
-            CallbackQueryHandler(cancel_staff_add, pattern='^staff_cancel_add
+            CallbackQueryHandler(cancel_staff_add, pattern=r"^staff_cancel_add$"),
+            CommandHandler("cancel", cancel_staff_add),
+        ],
+    ))
+    app.add_handler(CallbackQueryHandler(staff_menu_callback, pattern='^staff_'))
     app.add_handler(CallbackQueryHandler(remove_staff_callback, pattern='^remove_staff_'))
     app.add_handler(ConversationHandler(
         entry_points=[MessageHandler(filters.Regex('^📅 Book Appointment$'), start_appointment_booking)],
