@@ -375,48 +375,59 @@ def complete_appointment(
         db.close()
 
 async def send_reminders():
-    """Send reminders for appointments within the next DEFAULT_REMINDER_HOURS."""
+    """Send reminders within the configured window, without duplicate concurrent delivery."""
     logger.info("Sending appointment reminders...")
     db = SessionLocal()
-    now = datetime.utcnow()
-    reminder_time = now + timedelta(hours=DEFAULT_REMINDER_HOURS)
-
-    appointments = db.query(Appointment).filter(
-        Appointment.status == APPOINTMENT_SCHEDULED,
-        Appointment.reminder_sent == False,
-        Appointment.appointment_date <= reminder_time,
-        Appointment.appointment_date > now
-    ).all()
-
     sent = 0
-    for appt in appointments:
-        patient = db.query(Patient).filter(
-            Patient.id == appt.patient_id,
-            Patient.clinic_id == appt.clinic_id,
-        ).first()
-        alias = db.query(PatientAlias).filter_by(
-            patient_id=appt.patient_id, platform='telegram'
-        ).first() if patient else None
-        if alias and alias.external_user_id:
+    try:
+        now = datetime.utcnow()
+        reminder_time = now + timedelta(hours=DEFAULT_REMINDER_HOURS)
+
+        # Lock selected rows until delivery state is committed. A second scheduler
+        # skips rows already being processed instead of sending duplicate reminders.
+        appointments = db.query(Appointment).filter(
+            Appointment.status == APPOINTMENT_SCHEDULED,
+            Appointment.reminder_sent == False,
+            Appointment.appointment_date <= reminder_time,
+            Appointment.appointment_date > now
+        ).with_for_update(skip_locked=True).all()
+
+        for appt in appointments:
+            patient = db.query(Patient).filter(
+                Patient.id == appt.patient_id,
+                Patient.clinic_id == appt.clinic_id,
+            ).first()
+            alias = db.query(PatientAlias).filter_by(
+                patient_id=appt.patient_id, platform='telegram'
+            ).first() if patient else None
+            if not alias or not alias.external_user_id:
+                continue
+
             hours_left = int((appt.appointment_date - now).total_seconds() / 3600)
             date_str = appt.appointment_date.strftime("%Y/%m/%d %H:%M")
-            message = f"🔔 *Appointment Reminder*\n\nService: {appt.service}\nDate & Time: {date_str}\n⏰ In {hours_left} hours"
+            message = (
+                f"🔔 *Appointment Reminder*\\n\\nService: {appt.service}"
+                f"\\nDate & Time: {date_str}\\n⏰ In {hours_left} hours"
+            )
             delivered = await send_telegram_message(int(alias.external_user_id), message)
             if delivered:
                 appt.reminder_sent = True
                 sent += 1
                 await asyncio.sleep(0.5)
             else:
-                logger.warning("Reminder delivery failed for appointment %s; it remains eligible for retry.", appt.id)
-    try:
+                logger.warning(
+                    "Reminder delivery failed for appointment %s; it remains eligible for retry.",
+                    appt.id,
+                )
+
         db.commit()
+        logger.info("Sent %s reminders.", sent)
     except Exception:
         db.rollback()
-        logger.exception("Failed to persist appointment reminder delivery states.")
+        logger.exception("Appointment reminder processing failed; delivery states were rolled back.")
         raise
     finally:
         db.close()
-    logger.info(f"Sent {sent} reminders.")
 
 async def check_no_shows():
     """Mark appointments as no‑show if they passed without completion."""
@@ -429,7 +440,7 @@ async def check_no_shows():
             Appointment.status == APPOINTMENT_SCHEDULED,
             Appointment.appointment_date <= check_time,
             Appointment.no_show == False
-        ).all()
+        ).with_for_update(skip_locked=True).all()
 
         marked_count = 0
         for appt in past_appointments:
