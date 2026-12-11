@@ -14,7 +14,8 @@ import logging
 # Import all models to ensure they are registered with Base
 # This includes facial analysis models defined in models.py
 from models import (
-    Clinic, Staff, Patient, PatientAlias, Session,\n    PlatformUser, ClinicMembership, ClinicBot, PlatformAuditLog,
+    Clinic, Staff, Patient, PatientAlias, Session,
+    PlatformUser, ClinicMembership, ClinicBot, PlatformAuditLog,
     RawMessage, Event, PatientProfile, PatientMemory,
     ConversationState, Lead, PipelineHistory, Appointment,
     AppointmentRequest, ServicePrice, KnowledgeItem,
