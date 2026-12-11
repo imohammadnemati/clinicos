@@ -310,7 +310,7 @@ def test_confirmation_rejects_staff_without_allowed_role():
     staff_query = MagicMock()
     staff_query.filter.return_value.first.return_value = None
     patient_query = MagicMock()
-    patient_query.filter.return_value.first.return_value = patient
+    patient_query.filter.return_value.with_for_update.return_value.first.return_value = patient
     db.query.side_effect = lambda model: {
         AppointmentRequest: request_query,
         Lead: lead_query,
@@ -719,3 +719,41 @@ def test_appointment_request_persists_before_best_effort_notification():
     assert lead.pipeline_stage == "consultation"
     db.commit.assert_called_once()
     assert db.add.call_count == 2
+
+def test_confirmation_locks_patient_and_checks_duplicates_in_same_transaction():
+    from datetime import datetime, timedelta
+    from appointment_engine import confirm_appointment
+    from models import Appointment, AppointmentRequest, Lead, Patient, Staff
+
+    confirmed_date = datetime.utcnow() + timedelta(days=4)
+    request = MagicMock(id=12, status="pending", clinic_id=7, lead_id=30)
+    lead = MagicMock(id=30, clinic_id=7, patient_id=40, service="filler")
+    staff = MagicMock(id=44, clinic_id=7, role="doctor")
+    patient = MagicMock(id=40, clinic_id=7)
+    request_query = MagicMock()
+    request_query.filter_by.return_value.with_for_update.return_value.first.return_value = request
+    lead_query = MagicMock()
+    lead_query.filter_by.return_value.first.return_value = lead
+    staff_query = MagicMock()
+    staff_query.filter.return_value.first.return_value = staff
+    patient_query = MagicMock()
+    patient_query.filter.return_value.with_for_update.return_value.first.return_value = patient
+    duplicate_query = MagicMock()
+    duplicate_query.filter.return_value.first.return_value = None
+
+    db = MagicMock()
+    db.query.side_effect = lambda model: {
+        AppointmentRequest: request_query,
+        Lead: lead_query,
+        Staff: staff_query,
+        Patient: patient_query,
+        Appointment: duplicate_query,
+    }[model]
+
+    with patch("appointment_engine.SessionLocal", return_value=db):
+        assert confirm_appointment(12, confirmed_date, 44) is True
+
+    patient_query.filter.return_value.with_for_update.assert_called_once()
+    duplicate_query.filter.assert_called_once()
+    db.commit.assert_called_once()
+    assert request.status == "confirmed"
