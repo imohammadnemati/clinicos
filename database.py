@@ -104,7 +104,7 @@ def init_db():
 
 def create_default_clinic():
     """Create a default clinic and owner if none exist (single‑clinic mode)."""
-    from models import Clinic, Staff
+    from models import Clinic, Staff, PlatformUser
     from config import OWNER_TELEGRAM_ID
     from datetime import datetime
 
@@ -118,6 +118,10 @@ def create_default_clinic():
             logger.info(f"Default clinic created with ID {clinic.id}.")
 
         if OWNER_TELEGRAM_ID:
+            platform_user = db.query(PlatformUser).filter_by(telegram_id=OWNER_TELEGRAM_ID).first()
+            if not platform_user:
+                db.add(PlatformUser(telegram_id=OWNER_TELEGRAM_ID, role="platform_owner", status="active"))
+                db.flush()
             owner = db.query(Staff).filter_by(telegram_id=OWNER_TELEGRAM_ID).first()
             if not owner:
                 owner = Staff(
