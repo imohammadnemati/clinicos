@@ -72,7 +72,7 @@ def test_unapproved_or_expired_knowledge_is_not_used():
         result = asyncio.run(generate_reply(7, "What is the price?", 3, "fa", "", db))
 
     assert result == provider_answer
-    filters = query.filter.call_args.args
+    filters = query.filter.call_args_list[0].args
     rendered = " ".join(str(item) for item in filters)
     assert "knowledge_items.approved_by IS NOT NULL" in rendered
     assert "knowledge_items.expires_at IS NULL" in rendered or "knowledge_items.expires_at" in rendered
