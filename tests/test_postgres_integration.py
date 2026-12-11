@@ -584,3 +584,44 @@ def test_followup_respects_latest_consent_revocation(pg_sessions, clinic_data):
     db = pg_sessions()
     assert db.get(FollowupTask, task_id).status == "cancelled"
     db.close()
+
+
+def test_policy_followups_generate_once_for_completed_appointments(pg_sessions, clinic_data):
+    import followup_engine as service
+    from models import Appointment, FollowupTask, FollowupWindow
+
+    db = pg_sessions()
+    appointment_date = datetime.utcnow() - timedelta(days=3)
+    db.add(FollowupWindow(
+        clinic_id=clinic_data["clinic_a"], service="filler", days_after=2
+    ))
+    db.add_all([
+        Appointment(
+            clinic_id=clinic_data["clinic_a"], lead_id=clinic_data["lead"],
+            patient_id=clinic_data["patient"], service="filler",
+            appointment_date=appointment_date, status="completed",
+        ),
+        Appointment(
+            clinic_id=clinic_data["clinic_a"], lead_id=clinic_data["lead"],
+            patient_id=clinic_data["patient"], service="filler",
+            appointment_date=appointment_date, status="scheduled",
+        ),
+    ])
+    db.commit()
+    db.close()
+
+    with patch("followup_engine.SessionLocal", pg_sessions):
+        first = service.generate_policy_followups()
+        second = service.generate_policy_followups()
+
+    assert first == {"created": 1, "skipped": 0}
+    assert second == {"created": 0, "skipped": 1}
+    db = pg_sessions()
+    tasks = db.query(FollowupTask).filter(
+        FollowupTask.clinic_id == clinic_data["clinic_a"],
+        FollowupTask.patient_id == clinic_data["patient"],
+    ).all()
+    assert len(tasks) == 1
+    assert tasks[0].status == "pending"
+    assert tasks[0].due_at.date() == (appointment_date + timedelta(days=2)).date()
+    db.close()
