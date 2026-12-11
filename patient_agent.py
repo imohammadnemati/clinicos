@@ -24,7 +24,6 @@ from models import (
     RawMessage,
     Event,
     Lead,
-    AppointmentRequest,
     PipelineHistory,
     KnowledgeItem,
     OutcomePattern,
