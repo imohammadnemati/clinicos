@@ -296,7 +296,7 @@ def test_staff_confirmation_uses_verified_clinic_staff_id():
 
 def test_confirmation_rejects_staff_without_allowed_role():
     from appointment_engine import confirm_appointment
-    from models import AppointmentRequest, Lead, Staff
+    from models import AppointmentRequest, Lead, Patient, Staff
     from datetime import datetime, timedelta
 
     request = MagicMock(id=12, status="pending", clinic_id=7, lead_id=30)
