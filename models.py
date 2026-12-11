@@ -247,6 +247,11 @@ class KnowledgeItem(Base):
     success_rate = Column(Float, default=0.0)
     created_at = Column(DateTime, default=datetime.utcnow)
     approved_by = Column(Integer, ForeignKey('staff.id'), nullable=True)
+    # AI-created knowledge remains pending until an authorized staff member approves it.
+    status = Column(String(20), nullable=False, default='pending', server_default='pending', index=True)
+    source_count = Column(Integer, nullable=False, default=1, server_default='1')
+    last_seen_at = Column(DateTime, nullable=True)
+    language = Column(String(10), nullable=False, default='fa', server_default='fa')
 
 
 class DoctorEdit(Base):
