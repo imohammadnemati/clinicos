@@ -55,3 +55,32 @@ def test_nested_prescriptive_fields_are_removed():
 
     assert rec["estimated_units"] is None
     assert rec["estimated_volume"] is None
+
+
+
+def test_unapproved_or_expired_knowledge_is_not_used():
+    from patient_agent import generate_reply
+    from models import KnowledgeItem
+
+    db = MagicMock()
+    query = db.query.return_value
+    query.filter.return_value.order_by.return_value.all.return_value = []
+    provider_answer = "Please consult the clinic team."
+    with patch("patient_agent._router.generate", new_callable=pytest.AsyncMock, return_value=provider_answer):
+        import asyncio
+        result = asyncio.run(generate_reply(7, "What is the price?", 3, "fa", "", db))
+
+    assert result == provider_answer
+    filters = query.filter.call_args.args
+    rendered = " ".join(str(item) for item in filters)
+    assert "knowledge_items.approved_by IS NOT NULL" in rendered
+    assert "knowledge_items.expires_at IS NULL" in rendered or "knowledge_items.expires_at" in rendered
+
+
+def test_appointment_request_rejects_past_date_before_database_access():
+    from appointment_engine import create_appointment_request
+    from datetime import datetime, timedelta
+
+    with patch("appointment_engine.SessionLocal") as session:
+        assert create_appointment_request(99, datetime.utcnow() - timedelta(days=1)) is None
+        session.assert_not_called()
