@@ -120,3 +120,21 @@ async def test_platform_owner_can_manage_any_clinic_but_invalid_initdata_is_deni
         assert bad.status == 401
     finally:
         await client.close()
+
+
+
+@pytest.mark.asyncio
+async def test_connect_bot_page_is_uncached_and_allows_only_telegram_web_origins(database):
+    client = TestClient(TestServer(staff_api.create_app()))
+    await client.start_server()
+    try:
+        response = await client.get("/connect-bot?clinic_id=1")
+        body = await response.text()
+        assert response.status == 200
+        assert "type=\"password\"" in body
+        assert response.headers["Cache-Control"] == "no-store"
+        policy = response.headers["Content-Security-Policy"]
+        assert "frame-ancestors https://web.telegram.org" in policy
+        assert "https://*.telegram.org" in policy
+    finally:
+        await client.close()
