@@ -437,6 +437,14 @@ async def appointment_confirm_callback(update: Update, context: ContextTypes.DEF
 
     db = SessionLocal()
     try:
+        # The booking wizard is patient-facing. Never trust the menu state or
+        # callback payload as authorization; re-check the caller's role here.
+        if get_user_role(user_id) != "patient":
+            await query.edit_message_text(
+                "Only registered patients can request an appointment through this flow."
+            )
+            return ConversationHandler.END
+
         clinic_id = get_user_clinic_id(user_id)
         if clinic_id is None:
             await query.edit_message_text(
