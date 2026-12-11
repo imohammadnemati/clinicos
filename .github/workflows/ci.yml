@@ -1,7 +1,7 @@
 name: Clinicos CI
 on:
   push:
-    branches: [main, "phase1/**"]
+    branches: [main]
   pull_request:
     branches: [main]
 jobs:
