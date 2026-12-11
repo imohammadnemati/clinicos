@@ -36,7 +36,10 @@ def test_initial_migration_preserves_existing_legacy_data(tmp_path):
         from models import Base, Clinic
 
         with engine.begin() as connection:
-            Base.metadata.create_all(bind=connection)
+            Base.metadata.create_all(
+                bind=connection,
+                tables=[table for table in Base.metadata.sorted_tables if table.name != "followup_tasks"],
+            )
             connection.execute(
                 Clinic.__table__.insert().values(name="Legacy Clinic", subdomain="legacy-clinic")
             )
