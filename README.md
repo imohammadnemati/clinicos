@@ -86,7 +86,7 @@ The active workflow is `.github/workflows/ci.yml`. It runs on pull requests targ
 Recorded verification:
 
 - Phase 1 remediation baseline: GitHub Actions and the isolated Railway staging test runner each reported **67 passed**, with one non-blocking warning.
-- Current Follow-up Engine + FAQ Intelligence + Secretary Copilot branch: GitHub Actions run #98 passed **77 tests**, with one non-blocking Python deprecation warning.
+- Current Follow-up Engine + FAQ Intelligence + Secretary Copilot + Weekly Report code: GitHub Actions run #103 passed **79 tests**, with one non-blocking Python deprecation warning.
 - The latest CI run includes Python dependency checks, module compilation, SQLite migration/FAQ tests, and PostgreSQL integration tests using isolated temporary schemas.
 - Earlier staging smoke checks verified Telegram Bot API `getMe` and live Gemini generation; no patient or staff messages were sent.
 - CI and historical staging results are regression evidence, not production certification.
