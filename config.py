@@ -1,7 +1,6 @@
 """
-ClinicOS – Central Configuration
-Only FreeLLMAPI is used as the LLM provider.
-All external API keys are removed.
+Clinicos – Central Configuration
+Google Gemini is the sole runtime AI provider.
 Supports Facial Analysis feature with configurable limits.
 """
 
@@ -22,28 +21,11 @@ DEBUG_MODE = os.getenv("DEBUG_MODE", "False").lower() == "true"
 # ========== Redis ==========
 REDIS_URL = os.getenv("REDIS_URL", "")
 
-# ========== FreeLLMAPI (Local Proxy) ==========
-FREELLMAPI_BASE_URL = os.getenv("FREELLMAPI_BASE_URL", "https://freellmapi-production-7f3d.up.railway.app")
-FREELLMAPI_API_KEY = os.getenv("FREELLMAPI_API_KEY", "")
-FREELLMAPI_DEFAULT_MODEL = os.getenv("FREELLMAPI_DEFAULT_MODEL", "auto")
-
-# ========== LLM Base Scores – only FreeLLMAPI ==========
-INITIAL_SCORES = {
-    "freellmapi": 100,
-}
-
-# ========== Scoring & Cooldown Rules ==========
-SCORE_SUCCESS_INCREMENT = 1
-SCORE_FAILURE_PENALTY = 20
-MAX_SCORE = 200
-MIN_SCORE = 0
-CONSECUTIVE_FAILURES_THRESHOLD = 3
-COOLDOWN_SECONDS = 15 * 60
-
-# ========== Cost Manager (unused now) ==========
-DAILY_BUDGET = float(os.getenv("DAILY_BUDGET", "5.0"))
-MONTHLY_BUDGET = float(os.getenv("MONTHLY_BUDGET", "50.0"))
-FREE_PROVIDERS = ["freellmapi"]
+# ========== Google Gemini (sole runtime AI provider) ==========
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
+GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip()
+GEMINI_MAX_TOKENS = int(os.getenv("GEMINI_MAX_TOKENS", "1200"))
+GEMINI_TEMPERATURE = float(os.getenv("GEMINI_TEMPERATURE", "0.4"))
 
 # ========== Lead & Session ==========
 LEAD_THRESHOLD = float(os.getenv("LEAD_THRESHOLD", "7.0"))
@@ -90,9 +72,8 @@ def get_config_summary() -> dict:
         "owner_telegram_id": OWNER_TELEGRAM_ID,
         "database_url": DATABASE_URL.split("://")[0],
         "redis_configured": bool(REDIS_URL),
-        "freellmapi_configured": bool(FREELLMAPI_API_KEY),
-        "freellmapi_url": FREELLMAPI_BASE_URL,
-        "initial_scores": INITIAL_SCORES,
+        "gemini_configured": bool(GEMINI_API_KEY),
+        "gemini_model": GEMINI_MODEL,
         "lead_threshold": LEAD_THRESHOLD,
         "session_hours": SESSION_HOURS,
         "max_recovery_attempts": MAX_RECOVERY_ATTEMPTS,
@@ -109,7 +90,7 @@ def get_config_summary() -> dict:
 
 if __name__ == "__main__":
     print("=" * 50)
-    print("ClinicOS Configuration (FreeLLMAPI + Facial Analysis)")
+    print("Clinicos Configuration (Gemini + Facial Analysis)")
     print("=" * 50)
     for k, v in get_config_summary().items():
         print(f"{k}: {v}")
