@@ -21,7 +21,7 @@ from models import (
 )
 
 
-@pytest.fixture(scope="module")
+@pytest.fixture(scope="function")
 def pg_sessions():
     database_url = os.getenv("TEST_DATABASE_URL") or os.getenv("DATABASE_URL")
     if not database_url or not database_url.startswith(("postgresql://", "postgresql+")):
