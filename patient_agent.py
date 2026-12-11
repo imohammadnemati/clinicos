@@ -1,7 +1,7 @@
 """
 ClinicOS – Patient Message Agent
 Core business logic: processes incoming patient messages, manages conversation state,
-patient memory, lead scoring, and invokes the LLM router for AI responses.
+patient memory, lead scoring, and invokes the internal AI service for AI responses.
 
 Google Gemini is the sole runtime AI provider.
 Automatically saves new Q&A pairs to KnowledgeItem for future use.
@@ -38,7 +38,7 @@ from medical_safety import check_medical_risk
 from working_hours import can_auto_reply
 
 # Keep domain logic provider-agnostic; Gemini is injected behind this adapter.
-from llm.providers.gemini_provider import GeminiProvider
+from llm.ai_service import GeminiAIService
 
 logger = logging.getLogger(__name__)
 
@@ -64,19 +64,18 @@ def ensure_facts_keys(facts: dict) -> dict:
             facts[key] = value
     return facts
 
-# ---------- Initialize LLM Router (once at module load) ----------
-# Single-provider runtime: no scoring, routing, or cross-provider fallback.
-_router = None
+# ---------- Initialize the single Gemini application service ----------
+_ai_service = GeminiAIService(api_key=GEMINI_API_KEY)
+# Kept as a compatibility alias for handlers/facial_analysis.py; not a router.
+_router = _ai_service
 if GEMINI_API_KEY:
-    _router = GeminiProvider()
-    logger.info("Google Gemini provider enabled (model=%s)", _router.model_name)
+    logger.info("Google Gemini AI service enabled")
 else:
     logger.critical("GEMINI_API_KEY not set. AI generation is disabled.")
 
 async def shutdown_llm_provider() -> None:
-    """Close the shared Gemini async client during application shutdown."""
-    if _router is not None:
-        await _router.aclose()
+    """Close the shared Gemini SDK client during application shutdown."""
+    await _ai_service.aclose()
 
 
 # ---------- Prompts ----------
