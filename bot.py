@@ -34,6 +34,7 @@ from scheduler import start_scheduler
 from followup_engine import list_followups, cancel_followup
 from faq_engine import list_faq_items, approve_faq, reject_faq
 from secretary_copilot import get_secretary_briefing
+from weekly_report import build_weekly_report
 from i18n import get_text
 
 # Import role utilities
@@ -903,6 +904,57 @@ async def secretary_briefing_command(update: Update, context: ContextTypes.DEFAU
         db.close()
 
 
+async def weekly_report_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Show a clinic-scoped weekly KPI report to owner/doctor."""
+    user_id = update.effective_user.id
+    role = get_user_role(user_id)
+    clinic_id = get_user_clinic_id(user_id)
+    if role not in ("owner", "doctor") or clinic_id is None:
+        await update.message.reply_text("گزارش هفتگی فقط برای پزشک یا مدیر کلینیک فعال است.")
+        return
+    db = SessionLocal()
+    try:
+        report = build_weekly_report(db, clinic_id)
+        current = report["current"]
+        trends = report["trends"]
+
+        def trend_text(value):
+            if value is None:
+                return "داده مقایسه‌ای کافی نیست"
+            return f'{value:+.1f}%'
+
+        lines = [
+            "گزارش هفتگی کلینیک",
+            f'بازه: {report["period_start"]} تا {report["period_end"]}',
+            f'روزهای دارای داده: {current["days_with_data"]} از ۷',
+            f'پیام‌ها: {current["messages"]}',
+            f'سرنخ‌های جدید: {current["leads"]} ({trend_text(trends["leads_percent"])})',
+            f'نوبت‌های ثبت‌شده: {current["booked"]} ({trend_text(trends["booked_percent"])})',
+            f'نرخ تبدیل: {current["conversion_rate"]}%',
+            f'ویزیت‌های تکمیل‌شده: {current["completed"]}',
+            f'عدم مراجعه: {current["no_shows"]}',
+            f'درآمد ثبت‌شده: {current["revenue"]:,.0f} ({trend_text(trends["revenue_percent"])})',
+            f'برآورد درآمد ازدست‌رفته: {current["lost_revenue_estimate"]:,.0f}',
+        ]
+        if current["top_services"]:
+            lines.append("\nخدمات پرتکرار:")
+            lines.extend(
+                f'• {item["service"]}: {item["count"]}'
+                for item in current["top_services"]
+            )
+        if current["top_objections"]:
+            lines.append("\nاعتراض‌های پرتکرار:")
+            lines.extend(
+                f'• {item["category"]}: {item["count"]}'
+                for item in current["top_objections"]
+            )
+        if current["days_with_data"] < 7:
+            lines.append("\nتوجه: گزارش بر اساس داده‌های ثبت‌شده موجود است و روزهای فاقد KPI را صفر فرض نمی‌کند.")
+        await update.message.reply_text("\n".join(lines))
+    finally:
+        db.close()
+
+
 # ========== Other Feature Handlers ==========
 async def show_leads(update: Update, context: ContextTypes.DEFAULT_TYPE,
                       clinic_id: int, lang: str = "fa"):
@@ -1288,6 +1340,7 @@ def main():
     app.add_handler(CommandHandler("faq_approve", faq_approve_command))
     app.add_handler(CommandHandler("faq_reject", faq_reject_command))
     app.add_handler(CommandHandler("secretary_briefing", secretary_briefing_command))
+    app.add_handler(CommandHandler("weekly_report", weekly_report_command))
     app.add_handler(CallbackQueryHandler(language_callback, pattern='^lang_'))
     app.add_handler(ConversationHandler(
         entry_points=[CallbackQueryHandler(staff_menu_callback, pattern='^staff_add_')],
