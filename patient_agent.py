@@ -543,9 +543,8 @@ async def process_patient_message(
                 db.add(lead)
                 db.flush()
                 db.add(PipelineHistory(lead_id=lead.id, stage="new"))
-                if facts.get("appointment_request"):
-                    # Do not create a schedulable request with a fabricated/past
-                    # timestamp. The booking flow must collect a real future date.
+                # Appointment scheduling is handled by the explicit booking flow,
+                # which must collect and validate a real future date.
 
         # Generate reply
         answer = await generate_reply(
