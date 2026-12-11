@@ -38,6 +38,7 @@ Authorized clinic staff can use:
 - `/faq_pending` — review AI-generated FAQ candidates.
 - `/faq_approve <id>` and `/faq_reject <id>` — owner/doctor-only review actions.
 - `/secretary_briefing` — read-only operational queue snapshot for authorized clinic staff.
+- `/weekly_report` — seven-day KPI report with previous-period trends, available to owners/doctors.
 
 AI-generated answers are not trusted knowledge until approved by an owner or doctor. FAQ matching is clinic- and language-scoped, uses conservative lexical similarity, and does not answer dynamic pricing or appointment-availability questions.
 
