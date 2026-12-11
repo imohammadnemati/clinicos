@@ -290,8 +290,16 @@ def get_kpi_summary(clinic_id: int) -> Dict:
 
     try:
         today = db.query(DailyKPI).filter_by(clinic_id=clinic_id, date=today_start).first()
-        weekly = db.query(DailyKPI).filter(DailyKPI.date >= week_ago).all()
-        monthly = db.query(DailyKPI).filter(DailyKPI.date >= month_ago).all()
+        weekly = db.query(DailyKPI).filter(
+            DailyKPI.clinic_id == clinic_id,
+            DailyKPI.date >= week_ago,
+            DailyKPI.date <= now,
+        ).all()
+        monthly = db.query(DailyKPI).filter(
+            DailyKPI.clinic_id == clinic_id,
+            DailyKPI.date >= month_ago,
+            DailyKPI.date <= now,
+        ).all()
 
         weekly_leads = sum(k.leads_count for k in weekly)
         weekly_booked = sum(k.booked_count for k in weekly)
@@ -304,6 +312,7 @@ def get_kpi_summary(clinic_id: int) -> Dict:
         # Trend: compare this week to previous week
         two_weeks_ago = now - timedelta(days=14)
         prev_week = db.query(DailyKPI).filter(
+            DailyKPI.clinic_id == clinic_id,
             DailyKPI.date >= two_weeks_ago,
             DailyKPI.date < week_ago
         ).all()
