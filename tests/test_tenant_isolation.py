@@ -238,6 +238,7 @@ def test_owner_account_cannot_be_removed_by_staff_callback():
     db.query.return_value.filter.return_value.first.return_value = owner_record
 
     with patch("bot.get_user_role", return_value="owner"), \
+         patch("bot.get_user_language", return_value="fa"), \
          patch("bot.get_user_clinic_id", return_value=7), \
          patch("bot.SessionLocal", return_value=db):
         asyncio.run(remove_staff_callback(update, context))
