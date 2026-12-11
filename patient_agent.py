@@ -310,6 +310,14 @@ async def process_patient_message(
     db=None,
     lang: Optional[str] = None,
 ):
+    if clinic_id is None:
+        logger.error("Refusing to process patient message without a trusted clinic_id")
+        if update and getattr(update, "message", None):
+            await update.message.reply_text(
+                "در حال حاضر امکان پردازش پیام وجود ندارد. لطفاً با کلینیک تماس بگیرید."
+            )
+        return
+
     if db is None:
         db = SessionLocal()
     try:
@@ -328,9 +336,22 @@ async def process_patient_message(
             Patient.id == patient_id,
             Patient.clinic_id == clinic_id,
         ).first()
-        if patient:
-            patient.preferred_language = lang
-            patient.last_seen = datetime.utcnow()
+        if not patient:
+            # Identity resolution must never be allowed to continue with an
+            # unknown or cross-tenant patient identifier.
+            db.rollback()
+            logger.error(
+                "Refusing patient message: resolved patient %s is not in clinic %s",
+                patient_id,
+                clinic_id,
+            )
+            await update.message.reply_text(
+                "امکان شناسایی امن پرونده شما وجود ندارد. لطفاً با کلینیک تماس بگیرید."
+            )
+            return
+
+        patient.preferred_language = lang
+        patient.last_seen = datetime.utcnow()
         session_id = get_or_create_session(clinic_id, patient_id)
         update_session_activity(session_id, clinic_id=clinic_id)
 
