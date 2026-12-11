@@ -3,7 +3,10 @@
 # ============================================================
 
 # Telegram Bot Framework
-python-telegram-bot==20.7
+python-telegram-bot==22.8
+
+# Shared HTTP transport compatible with PTB 22.8 and google-genai 2.x
+httpx==0.28.1
 
 # Web Framework & Async
 aiohttp==3.9.1
