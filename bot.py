@@ -32,6 +32,7 @@ from appointment_engine import create_appointment_request, confirm_appointment, 
 from kpi_engine import get_kpi_summary
 from scheduler import start_scheduler
 from followup_engine import list_followups, cancel_followup
+from faq_engine import list_faq_items, approve_faq, reject_faq
 from i18n import get_text
 
 # Import role utilities
@@ -791,6 +792,77 @@ async def cancel_followup_command(update: Update, context: ContextTypes.DEFAULT_
     )
 
 
+async def faq_pending_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """List clinic-scoped FAQ drafts for authorized staff review."""
+    user_id = update.effective_user.id
+    role = get_user_role(user_id)
+    clinic_id = get_user_clinic_id(user_id)
+    if role not in ("owner", "doctor", "secretary") or clinic_id is None:
+        await update.message.reply_text("دسترسی مجاز نیست.")
+        return
+    db = SessionLocal()
+    try:
+        items = list_faq_items(db, clinic_id, status="pending", limit=15)
+        if not items:
+            await update.message.reply_text("پیشنهاد پرسش و پاسخ جدیدی برای بررسی وجود ندارد.")
+            return
+        lines = ["پرسش‌های پیشنهادی (نیازمند تأیید پزشک/مدیر):"]
+        for item in items:
+            question = (item["question"] or "").replace("\n", " ")[:180]
+            lines.append(
+                f'#{item["id"]} | تکرار: {item["source_count"]}\n'
+                f'سؤال: {question}\n'
+                f'پاسخ پیشنهادی: {(item["answer"] or "")[:300]}'
+            )
+        lines.append("تأیید: /faq_approve شناسه | رد: /faq_reject شناسه")
+        await update.message.reply_text("\n\n".join(lines))
+    finally:
+        db.close()
+
+
+async def _review_faq_command(update: Update, context: ContextTypes.DEFAULT_TYPE, action: str):
+    user_id = update.effective_user.id
+    role = get_user_role(user_id)
+    clinic_id = get_user_clinic_id(user_id)
+    if role not in ("owner", "doctor") or clinic_id is None:
+        await update.message.reply_text("فقط پزشک یا مدیر کلینیک می‌تواند پاسخ را تأیید یا رد کند.")
+        return
+    if not context.args or not context.args[0].isdigit():
+        await update.message.reply_text("شناسه معتبر وارد کنید.")
+        return
+    db = SessionLocal()
+    try:
+        staff = db.query(Staff).filter(
+            Staff.telegram_id == user_id,
+            Staff.clinic_id == clinic_id,
+            Staff.role.in_(("owner", "doctor")),
+        ).first()
+        if not staff:
+            await update.message.reply_text("هویت کارمند قابل تأیید نیست.")
+            return
+        faq_id = int(context.args[0])
+        changed = (
+            approve_faq(db, clinic_id, faq_id, staff.id)
+            if action == "approve"
+            else reject_faq(db, clinic_id, faq_id, staff.id)
+        )
+        if changed:
+            message = "پاسخ تأیید شد و از این پس فقط در صورت تطبیق سؤال قابل استفاده است." if action == "approve" else "پیشنهاد رد شد و در پاسخ‌گویی بیماران استفاده نمی‌شود."
+            await update.message.reply_text(message)
+        else:
+            await update.message.reply_text("مورد پیدا نشد، قبلاً بررسی شده یا متعلق به کلینیک شما نیست.")
+    finally:
+        db.close()
+
+
+async def faq_approve_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await _review_faq_command(update, context, "approve")
+
+
+async def faq_reject_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await _review_faq_command(update, context, "reject")
+
+
 # ========== Other Feature Handlers ==========
 async def show_leads(update: Update, context: ContextTypes.DEFAULT_TYPE,
                       clinic_id: int, lang: str = "fa"):
@@ -1172,6 +1244,9 @@ def main():
     app.add_handler(CommandHandler("reschedule_appt", reschedule_appointment_command))
     app.add_handler(CommandHandler("followups", followups_command))
     app.add_handler(CommandHandler("cancel_followup", cancel_followup_command))
+    app.add_handler(CommandHandler("faq_pending", faq_pending_command))
+    app.add_handler(CommandHandler("faq_approve", faq_approve_command))
+    app.add_handler(CommandHandler("faq_reject", faq_reject_command))
     app.add_handler(CallbackQueryHandler(language_callback, pattern='^lang_'))
     app.add_handler(ConversationHandler(
         entry_points=[CallbackQueryHandler(staff_menu_callback, pattern='^staff_add_')],
