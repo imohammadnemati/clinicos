@@ -361,3 +361,88 @@ def test_postgres_concurrent_reminder_jobs_do_not_double_send(
     db = pg_sessions()
     assert db.get(Appointment, appointment_id).reminder_sent is True
     db.close()
+
+
+
+def test_postgres_concurrent_requests_for_same_lead_are_idempotent(
+    pg_sessions, clinic_data, monkeypatch
+):
+    import appointment_engine as service
+
+    monkeypatch.setattr(service, "SessionLocal", pg_sessions)
+    barrier = threading.Barrier(2)
+    suggested = datetime.utcnow() + timedelta(days=7)
+
+    def create_request():
+        barrier.wait(timeout=10)
+        return service.create_appointment_request(
+            clinic_data["lead"], suggested, "concurrent request integration"
+        )
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(lambda _: create_request(), range(2)))
+
+    assert results[0] is not None
+    assert results[0] == results[1]
+    db = pg_sessions()
+    assert db.query(AppointmentRequest).filter_by(
+        clinic_id=clinic_data["clinic_a"], lead_id=clinic_data["lead"],
+        status="pending",
+    ).count() == 1
+    db.close()
+
+
+def test_postgres_concurrent_reschedules_for_same_patient_and_time_serialize(
+    pg_sessions, clinic_data, monkeypatch
+):
+    import appointment_engine as service
+
+    db = pg_sessions()
+    second_lead = Lead(
+        clinic_id=clinic_data["clinic_a"], patient_id=clinic_data["patient"],
+        service="filler", lead_score=7.0, pipeline_stage="new",
+    )
+    db.add(second_lead)
+    db.flush()
+    target = datetime.utcnow() + timedelta(days=8)
+    appointments = [
+        Appointment(
+            clinic_id=clinic_data["clinic_a"], lead_id=clinic_data["lead"],
+            patient_id=clinic_data["patient"], service="botox",
+            appointment_date=target - timedelta(days=2),
+            status="scheduled", reminder_sent=False, no_show=False,
+        ),
+        Appointment(
+            clinic_id=clinic_data["clinic_a"], lead_id=second_lead.id,
+            patient_id=clinic_data["patient"], service="filler",
+            appointment_date=target - timedelta(days=1),
+            status="scheduled", reminder_sent=False, no_show=False,
+        ),
+    ]
+    db.add_all(appointments)
+    db.commit()
+    appointment_ids = [a.id for a in appointments]
+    db.close()
+
+    monkeypatch.setattr(service, "SessionLocal", pg_sessions)
+    barrier = threading.Barrier(2)
+
+    def reschedule(appointment_id):
+        barrier.wait(timeout=10)
+        return service.reschedule_appointment(
+            appointment_id, target, clinic_data["staff"], clinic_data["clinic_a"]
+        )
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(reschedule, appointment_ids))
+
+    assert sorted(results) == [False, True]
+    db = pg_sessions()
+    matching = db.query(Appointment).filter(
+        Appointment.clinic_id == clinic_data["clinic_a"],
+        Appointment.patient_id == clinic_data["patient"],
+        Appointment.appointment_date == target,
+        Appointment.status == "scheduled",
+    ).all()
+    assert len(matching) == 1
+    db.close()
