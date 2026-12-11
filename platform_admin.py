@@ -178,3 +178,27 @@ def create_clinic(
     except Exception:
         db.rollback()
         raise
+
+
+
+def authorize_clinic_bot_management(db, telegram_id: int, clinic_id: int) -> PlatformUser:
+    """Authorize a Platform Owner or the active owner of exactly this clinic."""
+    if not isinstance(telegram_id, int) or telegram_id <= 0 or not isinstance(clinic_id, int) or clinic_id <= 0:
+        raise PlatformAuthorizationError("Clinic bot management access is required.")
+    user = db.query(PlatformUser).filter(
+        PlatformUser.telegram_id == telegram_id,
+        PlatformUser.status == "active",
+    ).first()
+    if not user:
+        raise PlatformAuthorizationError("Clinic bot management access is required.")
+    if user.role == "platform_owner":
+        return user
+    membership = db.query(ClinicMembership).filter(
+        ClinicMembership.platform_user_id == user.id,
+        ClinicMembership.clinic_id == clinic_id,
+        ClinicMembership.role == "owner",
+        ClinicMembership.status == "active",
+    ).first()
+    if not membership:
+        raise PlatformAuthorizationError("Clinic bot management access is required.")
+    return user

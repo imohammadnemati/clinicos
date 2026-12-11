@@ -2,11 +2,12 @@
 import logging
 import re
 
-from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
+from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo
 from telegram.ext import CommandHandler, CallbackQueryHandler, ConversationHandler, MessageHandler, filters, ContextTypes
 
 from database import SessionLocal
-from platform_admin import PlatformAuthorizationError, PlatformAdminValidationError, list_clinics, get_clinic_overview, create_clinic
+from config import WEBAPP_URL
+from platform_admin import PlatformAuthorizationError, PlatformAdminValidationError, list_clinics, get_clinic_overview, create_clinic, authorize_clinic_bot_management
 
 logger = logging.getLogger(__name__)
 PLATFORM_CLINICS_BUTTON = "🏥 مدیریت کلینیک‌ها"
@@ -81,10 +82,12 @@ async def clinic_selected(update: Update, context: ContextTypes.DEFAULT_TYPE):
         f"FAQهای در انتظار تأیید: {overview['pending_faqs']}", "",
         "این نما فقط آمار تجمیعی را نمایش می‌دهد؛ دسترسی به پرونده‌های پزشکی نیازمند مجوز جداگانه و ثبت در گزارش ممیزی است.",
     ]
-    await query.edit_message_text(
-        "\n".join(lines),
-        reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ بازگشت به فهرست کلینیک‌ها", callback_data="platform_clinics_back")]]),
-    )
+    buttons = []
+    if WEBAPP_URL:
+        connect_url = WEBAPP_URL.rstrip("/") + f"/connect-bot?clinic_id={clinic_id}"
+        buttons.append([InlineKeyboardButton("🔗 اتصال ربات اختصاصی", web_app=WebAppInfo(url=connect_url))])
+    buttons.append([InlineKeyboardButton("⬅️ بازگشت به فهرست کلینیک‌ها", callback_data="platform_clinics_back")])
+    await query.edit_message_text("\n".join(lines), reply_markup=InlineKeyboardMarkup(buttons))
 
 
 async def clinics_back(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -178,8 +181,38 @@ async def cancel_add_clinic(update: Update, context: ContextTypes.DEFAULT_TYPE):
     return ConversationHandler.END
 
 
+
+async def connect_bot_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Open the secure bot-token form for a clinic owner or Platform Owner."""
+    if not context.args or len(context.args) != 1:
+        await update.effective_message.reply_text("روش استفاده: /connect_bot شناسه_کلینیک")
+        return
+    try:
+        clinic_id = int(context.args[0])
+    except ValueError:
+        await update.effective_message.reply_text("شناسه کلینیک معتبر نیست.")
+        return
+    db = SessionLocal()
+    try:
+        authorize_clinic_bot_management(db, update.effective_user.id, clinic_id)
+    except PlatformAuthorizationError:
+        await update.effective_message.reply_text("⛔ فقط مالک همین کلینیک یا مدیر مرکزی می‌تواند ربات آن را متصل کند.")
+        return
+    finally:
+        db.close()
+    if not WEBAPP_URL:
+        await update.effective_message.reply_text("پنل اتصال ربات هنوز پیکربندی نشده است.")
+        return
+    url = WEBAPP_URL.rstrip("/") + f"/connect-bot?clinic_id={clinic_id}"
+    await update.effective_message.reply_text(
+        "برای اتصال ربات اختصاصی، فرم امن زیر را باز کن. توکن فقط در فرم HTTPS دریافت و رمزنگاری می‌شود؛ آن را در پیام چت ارسال نکن.",
+        reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔐 اتصال امن ربات", web_app=WebAppInfo(url=url))]]),
+    )
+
+
 def register_platform_handlers(app):
     app.add_handler(CommandHandler("clinics", platform_clinics_command))
+    app.add_handler(CommandHandler("connect_bot", connect_bot_command))
     app.add_handler(ConversationHandler(
         entry_points=[CallbackQueryHandler(add_clinic_start, pattern=r"^platform_add_clinic$")],
         states={

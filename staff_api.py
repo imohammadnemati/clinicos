@@ -12,6 +12,8 @@ from aiohttp import web
 from config import BOT_TOKEN
 from database import SessionLocal
 from models import Staff
+from platform_admin import authorize_clinic_bot_management, PlatformAuthorizationError
+from bot_registry import register_clinic_bot, BotRegistryError
 from faq_engine import list_faq_items, approve_faq, reject_faq
 from followup_engine import list_followups, cancel_followup
 from secretary_copilot import get_secretary_briefing
@@ -67,16 +69,27 @@ async def security_and_auth_middleware(request, handler):
                 identity = validate_telegram_init_data(header[4:], BOT_TOKEN)
                 db = SessionLocal()
                 try:
-                    staff = db.query(Staff).filter(Staff.telegram_id == identity["user_id"]).first()
-                    if not staff or not staff.clinic_id or staff.role not in STAFF_ROLES:
-                        raise AuthenticationError("Staff membership required")
-                    request["actor_id"] = staff.id
-                    request["telegram_id"] = staff.telegram_id
-                    request["clinic_id"] = staff.clinic_id
-                    request["role"] = staff.role
+                    if request.path.startswith("/api/v1/platform/clinics/") and request.path.endswith("/bot"):
+                        try:
+                            clinic_id = int(request.match_info.get("clinic_id", ""))
+                        except (TypeError, ValueError):
+                            raise AuthenticationError("Invalid clinic identifier")
+                        platform_user = authorize_clinic_bot_management(db, identity["user_id"], clinic_id)
+                        request["platform_user_id"] = platform_user.id
+                        request["telegram_id"] = identity["user_id"]
+                        request["clinic_id"] = clinic_id
+                        request["platform_access"] = True
+                    else:
+                        staff = db.query(Staff).filter(Staff.telegram_id == identity["user_id"]).first()
+                        if not staff or not staff.clinic_id or staff.role not in STAFF_ROLES:
+                            raise AuthenticationError("Staff membership required")
+                        request["actor_id"] = staff.id
+                        request["telegram_id"] = staff.telegram_id
+                        request["clinic_id"] = staff.clinic_id
+                        request["role"] = staff.role
                 finally:
                     db.close()
-            except AuthenticationError:
+            except (AuthenticationError, PlatformAuthorizationError):
                 response = web.json_response({"error": "unauthorized"}, status=401)
             except Exception:
                 logger.exception("Staff API authentication failed")
@@ -171,11 +184,47 @@ async def faq_decision(request):
         db.close()
 
 
+
+async def connect_clinic_bot(request):
+    """Accept a bot token only over authenticated HTTPS Mini App POST; never echo or log it."""
+    if not request.get("platform_access"):
+        raise web.HTTPUnauthorized()
+    try:
+        payload = await request.json()
+    except (ValueError, json.JSONDecodeError):
+        raise web.HTTPBadRequest(text="Invalid request body")
+    token = payload.get("token") if isinstance(payload, dict) else None
+    if not isinstance(token, str) or not token.strip() or len(token) > 256:
+        raise web.HTTPBadRequest(text="A valid Telegram bot token is required")
+    db = SessionLocal()
+    try:
+        result = register_clinic_bot(
+            db,
+            request["clinic_id"],
+            token.strip(),
+            actor_platform_user_id=request["platform_user_id"],
+        )
+        return web.json_response({
+            "status": result["status"],
+            "clinic_id": result["clinic_id"],
+            "bot_username": result["username"],
+            "telegram_bot_id": result["telegram_bot_id"],
+            "last_verified_at": result["last_verified_at"],
+            "activation": "pending_webhook_gateway",
+        }, status=201)
+    except BotRegistryError as exc:
+        return web.json_response({"error": str(exc)}, status=400)
+    finally:
+        db.close()
+
+
 def create_app():
     app = web.Application(middlewares=[security_and_auth_middleware], client_max_size=16 * 1024)
     app.router.add_get("/health", health)
     app.router.add_get("/", lambda _request: web.FileResponse(ROOT / "staff_dashboard.html"))
+    app.router.add_get("/connect-bot", lambda _request: web.FileResponse(ROOT / "connect_bot.html", headers={"Cache-Control": "no-store"}))
     app.router.add_get("/api/v1/dashboard", dashboard)
+    app.router.add_post("/api/v1/platform/clinics/{clinic_id}/bot", connect_clinic_bot)
     app.router.add_get("/api/v1/followups", followups)
     app.router.add_post("/api/v1/followups/{task_id}/cancel", cancel_followup_endpoint)
     app.router.add_get("/api/v1/faqs", faqs)

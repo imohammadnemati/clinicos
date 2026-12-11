@@ -37,6 +37,15 @@ The central bot exposes `/clinics` and a Platform Owner-only menu. It supports:
 
 The clinic owner membership is recorded in `ClinicMembership`; the current patient-facing bot runtime is not yet multi-bot aware. Newly created clinics therefore remain in a setup state until the secure bot onboarding and tenant webhook gateway stages are completed. The central overview intentionally does not expose patient records or images.
 
+
+### Secure clinic bot connection (staged; webhook activation not yet enabled)
+
+- A clinic owner can open the HTTPS Mini App with `/connect_bot <clinic_id>`; Platform Owners can also open it from a clinic's central overview.
+- The Mini App accepts the bot token only in a password field and sends it via an authenticated HTTPS POST. It never writes the token to browser storage, URL parameters, or logs.
+- The API verifies Telegram `getMe`, enforces Platform Owner or exact-clinic owner membership, encrypts the token and webhook secret with the dedicated Fernet key, and returns only the verified bot identity.
+- Required Railway secret on the staff API service: `TELEGRAM_BOT_TOKEN_ENCRYPTION_KEY` (Fernet key). If absent, token registration fails closed.
+- The bot remains `pending`; webhook registration and message processing are deliberately disabled until the tenant webhook gateway is implemented.
+
 ## Product scope still in progress
 
 The broader Clinicos vision is larger than the current Phase 1 implementation. The staff Mini App is an initial operational slice, not a complete clinic-management interface. Full web/mobile clients, advanced reporting and analytics, follow-up retry/recovery and policy configuration UI, full secretary copilot workflows, A/B testing, and the complete multi-agent workflow remain in progress. Do not treat these roadmap items as finished features.
