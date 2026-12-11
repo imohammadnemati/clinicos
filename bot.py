@@ -28,7 +28,7 @@ from models import (
     AppointmentRequest, PipelineHistory, EscalationLog, RawMessage
 )
 from patient_agent import process_patient_message, shutdown_llm_provider
-from appointment_engine import create_appointment_request, confirm_appointment, cancel_appointment
+from appointment_engine import create_appointment_request, confirm_appointment, cancel_appointment, reschedule_appointment
 from kpi_engine import get_kpi_summary
 from scheduler import start_scheduler
 from i18n import get_text
@@ -991,6 +991,56 @@ async def cancel_appointment_command(update: Update, context: ContextTypes.DEFAU
         )
 
 
+async def reschedule_appointment_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Reschedule an existing appointment: /reschedule_appt ID YYYY-MM-DD HH:MM."""
+    user_id = update.effective_user.id
+    message = update.effective_message
+    if get_user_role(user_id) not in ("owner", "doctor", "secretary"):
+        await message.reply_text("Only authorized clinic staff can reschedule appointments.")
+        return
+    clinic_id = get_user_clinic_id(user_id)
+    if clinic_id is None:
+        await message.reply_text("Clinic context could not be verified.")
+        return
+    args = context.args or []
+    if len(args) != 3:
+        await message.reply_text(
+            "Usage: /reschedule_appt APPOINTMENT_ID YYYY-MM-DD HH:MM"
+        )
+        return
+    try:
+        appointment_id = int(args[0])
+        if appointment_id <= 0:
+            raise ValueError
+        new_date = datetime.strptime(args[1] + " " + args[2], "%Y-%m-%d %H:%M")
+    except (TypeError, ValueError):
+        await message.reply_text("Invalid appointment ID or date/time. Use YYYY-MM-DD HH:MM.")
+        return
+
+    db = SessionLocal()
+    try:
+        staff = db.query(Staff).filter(
+            Staff.telegram_id == user_id,
+            Staff.clinic_id == clinic_id,
+            Staff.role.in_(("owner", "doctor", "secretary")),
+        ).first()
+        if not staff:
+            await message.reply_text("Your clinic staff identity could not be verified.")
+            return
+        staff_id = staff.id
+    finally:
+        db.close()
+
+    if reschedule_appointment(appointment_id, new_date, staff_id, clinic_id):
+        await message.reply_text(
+            f"Appointment #{appointment_id} rescheduled to {new_date:%Y-%m-%d %H:%M}."
+        )
+    else:
+        await message.reply_text(
+            "The appointment could not be rescheduled. Check its status, clinic, and requested time."
+        )
+
+
 # ========== Error Handler ==========
 async def error_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     logger.error(f"Exception: {context.error}", exc_info=context.error)
@@ -1064,6 +1114,7 @@ def main():
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CommandHandler("confirm_appt", confirm_appointment_command))
     app.add_handler(CommandHandler("cancel_appt", cancel_appointment_command))
+    app.add_handler(CommandHandler("reschedule_appt", reschedule_appointment_command))
     app.add_handler(CallbackQueryHandler(language_callback, pattern='^lang_'))
     app.add_handler(ConversationHandler(
         entry_points=[CallbackQueryHandler(staff_menu_callback, pattern='^staff_add_')],
