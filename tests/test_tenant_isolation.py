@@ -53,7 +53,10 @@ def test_patient_language_uses_telegram_alias_not_patient_telegram_id():
     with patch("utils.role_utils.SessionLocal", return_value=db):
         assert get_user_language(12345) == "en"
 
-    db.query.assert_any_call(Patient.clinic_id, Patient.preferred_language)
+    assert any(
+        call.args[0] is Patient.clinic_id and call.args[1] is Patient.preferred_language
+        for call in db.query.call_args_list
+    )
 
 
 def test_ambiguous_patient_language_fails_closed():
