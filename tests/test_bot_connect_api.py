@@ -21,7 +21,7 @@ def signed_init_data(user_id, token):
         "user": json.dumps({"id": user_id, "first_name": "Doctor"}, separators=(",", ":")),
     }
     check = "\n".join(f"{key}={value}" for key, value in sorted(values.items()))
-    secret = hmac.new(token.encode(), b"WebAppData", hashlib.sha256).digest()
+    secret = hmac.new(b"WebAppData", token.encode(), hashlib.sha256).digest()
     values["hash"] = hmac.new(secret, check.encode(), hashlib.sha256).hexdigest()
     return urlencode(values)
 
@@ -32,17 +32,33 @@ def signed_init_data_with_third_party_signature(user_id, token):
         "query_id": "AAE-platform-test",
         "user": json.dumps({"id": user_id, "first_name": "Doctor"}, separators=(",", ":")),
     }
-    check = "\\n".join(f"{key}={value}" for key, value in sorted(values.items()))
+    check = "\n".join(f"{key}={value}" for key, value in sorted(values.items()))
     secret = hmac.new(token.encode(), b"WebAppData", hashlib.sha256).digest()
-    values["hash"] = hmac.new(secret, check.encode(), hashlib.sha256).hexdigest()
     values["signature"] = "independent-third-party-signature"
+    check = "\n".join(f"{key}={value}" for key, value in sorted(values.items()))
+    values["hash"] = hmac.new(secret, check.encode(), hashlib.sha256).hexdigest()
     return urlencode(values)
 
 
-def test_init_data_hmac_accepts_independent_signature_field():
+def test_init_data_hmac_accepts_signature_field_as_part_of_hash():
     raw = signed_init_data_with_third_party_signature(202, "central-test-token")
     identity = staff_api.validate_telegram_init_data(raw, "central-test-token")
     assert identity["user_id"] == 202
+
+
+def test_telegram_official_init_data_vector():
+    raw = (
+        "query_id=AAHdF6IQAAAAAN0XohDhrOrc"
+        "&user=%7B%22id%22%3A279058397%2C%22first_name%22%3A%22Vladislav%22%2C%22last_name%22%3A%22Kibenko%22%2C%22username%22%3A%22vdkfrost%22%2C%22language_code%22%3A%22ru%22%2C%22is_premium%22%3Atrue%7D"
+        "&auth_date=1662771648"
+        "&hash=c501b71e775f74ce10e377dea85a7ea24ecd640b223ea86dfe453e0eaed2e2b2"
+    )
+    identity = staff_api.validate_telegram_init_data(
+        raw,
+        "5768337691:AAH5YkoiEuPk8-FZa32hStHTqXiLPtAEhx8",
+        now=1662771648,
+    )
+    assert identity["user_id"] == 279058397
 
 
 @pytest.fixture
