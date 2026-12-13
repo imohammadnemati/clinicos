@@ -26,14 +26,14 @@ def signed_init_data(user_id, token):
     return urlencode(values)
 
 
-def signed_init_data_with_third_party_signature(user_id, token):
+def signed_init_data_with_signature(user_id, token):
     values = {
         "auth_date": str(int(time.time())),
         "query_id": "AAE-platform-test",
         "user": json.dumps({"id": user_id, "first_name": "Doctor"}, separators=(",", ":")),
     }
     check = "\n".join(f"{key}={value}" for key, value in sorted(values.items()))
-    secret = hmac.new(token.encode(), b"WebAppData", hashlib.sha256).digest()
+    secret = hmac.new(b"WebAppData", token.encode(), hashlib.sha256).digest()
     values["signature"] = "independent-third-party-signature"
     check = "\n".join(f"{key}={value}" for key, value in sorted(values.items()))
     values["hash"] = hmac.new(secret, check.encode(), hashlib.sha256).hexdigest()
@@ -41,7 +41,7 @@ def signed_init_data_with_third_party_signature(user_id, token):
 
 
 def test_init_data_hmac_accepts_signature_field_as_part_of_hash():
-    raw = signed_init_data_with_third_party_signature(202, "central-test-token")
+    raw = signed_init_data_with_signature(202, "central-test-token")
     identity = staff_api.validate_telegram_init_data(raw, "central-test-token")
     assert identity["user_id"] == 202
 
