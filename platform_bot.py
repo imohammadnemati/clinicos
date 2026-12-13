@@ -6,6 +6,7 @@ from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup, WebAppI
 from telegram.ext import CommandHandler, CallbackQueryHandler, ConversationHandler, MessageHandler, filters, ContextTypes
 
 from database import SessionLocal
+from models import PlatformUser
 from config import WEBAPP_URL, WEBHOOK_BASE_URL
 from bot_registry import activate_clinic_bot, suspend_clinic_bot, revoke_clinic_bot, BotRegistryError
 from platform_admin import PlatformAuthorizationError, PlatformAdminValidationError, list_clinics, get_clinic_overview, create_clinic, authorize_clinic_bot_management
@@ -254,11 +255,17 @@ async def clinic_bot_lifecycle_action(update: Update, context: ContextTypes.DEFA
     try:
         # Enforce Platform Owner authority before any lifecycle mutation.
         get_clinic_overview(db, update.effective_user.id, clinic_id)
+        actor_platform_user_id = db.query(PlatformUser.id).filter(
+            PlatformUser.telegram_id == update.effective_user.id,
+            PlatformUser.status == "active",
+        ).scalar()
+        if actor_platform_user_id is None:
+            raise PlatformAuthorizationError("Platform Owner access is required.")
         if action == "platform_bot_activate":
-            result = activate_clinic_bot(db, clinic_id, update.effective_user.id, WEBHOOK_BASE_URL)
+            result = activate_clinic_bot(db, clinic_id, actor_platform_user_id, WEBHOOK_BASE_URL)
             message = f"✅ ربات @{result['username']} فعال شد و Webhook تنظیم شد."
         elif action == "platform_bot_suspend":
-            result = suspend_clinic_bot(db, clinic_id, update.effective_user.id)
+            result = suspend_clinic_bot(db, clinic_id, actor_platform_user_id)
             message = f"⏸ ربات @{result['username']} تعلیق شد. اطلاعات کلینیک حفظ شده است."
         elif action == "platform_bot_revoke":
             result = revoke_clinic_bot(db, clinic_id, update.effective_user.id)
