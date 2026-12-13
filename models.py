@@ -78,6 +78,7 @@ class TelegramUpdateReceipt(Base):
     attempts = Column(Integer, nullable=False, default=0)
     last_error_code = Column(String(80), nullable=True)
     received_at = Column(DateTime, nullable=False, default=datetime.utcnow, index=True)
+    processing_started_at = Column(DateTime, nullable=True)
     processed_at = Column(DateTime, nullable=True)
     __table_args__ = (
         Index('uq_telegram_update_bot_update', 'clinic_bot_id', 'update_id', unique=True),

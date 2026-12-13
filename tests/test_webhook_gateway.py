@@ -36,6 +36,7 @@ def gateway_db(monkeypatch):
     ])
     session.commit()
     monkeypatch.setattr(webhook_gateway, "SessionLocal", lambda: session)
+    monkeypatch.setattr(webhook_gateway, "schedule_receipt_processing", lambda receipt_id: None)
     monkeypatch.setattr(
         webhook_gateway, "decrypt_bot_secret",
         lambda ciphertext, version: "clinic-a-secret" if ciphertext == "secret-cipher" else "clinic-b-secret",
