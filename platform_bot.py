@@ -252,6 +252,8 @@ async def clinic_bot_lifecycle_action(update: Update, context: ContextTypes.DEFA
 
     db = SessionLocal()
     try:
+        # Enforce Platform Owner authority before any lifecycle mutation.
+        get_clinic_overview(db, update.effective_user.id, clinic_id)
         if action == "platform_bot_activate":
             result = activate_clinic_bot(db, clinic_id, update.effective_user.id, WEBHOOK_BASE_URL)
             message = f"✅ ربات @{result['username']} فعال شد و Webhook تنظیم شد."
