@@ -56,6 +56,7 @@ class ClinicBot(Base):
     token_ciphertext = Column(Text, nullable=False)
     webhook_secret_ciphertext = Column(Text, nullable=True)
     webhook_secret_hash = Column(String(64), nullable=True)
+    webhook_route_id = Column(String(64), nullable=True, unique=True, index=True)
     encryption_key_version = Column(Integer, nullable=False, default=1)
     status = Column(String(20), nullable=False, default='pending')
     last_verified_at = Column(DateTime, nullable=True)
@@ -63,6 +64,24 @@ class ClinicBot(Base):
     created_by_platform_user_id = Column(Integer, ForeignKey('platform_users.id'), nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+class TelegramUpdateReceipt(Base):
+    """Durable, deduplicated inbound update receipt for a tenant bot."""
+    __tablename__ = 'telegram_update_receipts'
+    id = Column(Integer, primary_key=True)
+    clinic_bot_id = Column(Integer, ForeignKey('clinic_bots.id'), nullable=False, index=True)
+    clinic_id = Column(Integer, ForeignKey('clinics.id'), nullable=False, index=True)
+    update_id = Column(BigInteger, nullable=False)
+    payload = Column(JSON, nullable=False)
+    status = Column(String(20), nullable=False, default='pending', index=True)
+    attempts = Column(Integer, nullable=False, default=0)
+    last_error_code = Column(String(80), nullable=True)
+    received_at = Column(DateTime, nullable=False, default=datetime.utcnow, index=True)
+    processed_at = Column(DateTime, nullable=True)
+    __table_args__ = (
+        Index('uq_telegram_update_bot_update', 'clinic_bot_id', 'update_id', unique=True),
+    )
 
 
 class PlatformAuditLog(Base):
