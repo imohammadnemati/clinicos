@@ -346,7 +346,7 @@ def register_platform_handlers(app):
         ],
     ))
     app.add_handler(ConversationHandler(
-        entry_points=[CallbackQueryHandler(purge_clinic_start, pattern=r"^platform_clinic_purge_confirm:\\d+$")],
+        entry_points=[CallbackQueryHandler(purge_clinic_start, pattern=r"^platform_clinic_purge_confirm:\d+$")],
         states={
             PURGE_CLINIC_CONFIRM: [MessageHandler(filters.TEXT & ~filters.COMMAND, purge_clinic_confirm)],
         },
