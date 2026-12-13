@@ -114,3 +114,21 @@ async def test_invalid_update_payload_is_rejected(gateway_db):
         assert gateway_db.query(TelegramUpdateReceipt).count() == 0
     finally:
         await client.close()
+
+
+@pytest.mark.asyncio
+async def test_active_bot_is_rejected_when_its_clinic_is_suspended(gateway_db):
+    gateway_db.query(Clinic).filter(Clinic.id == 1).update({"status": "suspended"})
+    gateway_db.commit()
+    client = TestClient(TestServer(webhook_gateway.create_app()))
+    await client.start_server()
+    try:
+        response = await client.post(
+            "/telegram/" + "A" * 32,
+            json={"update_id": 7004, "message": {"text": "should not enter"}},
+            headers={"X-Telegram-Bot-Api-Secret-Token": "clinic-a-secret"},
+        )
+        assert response.status == 404
+        assert gateway_db.query(TelegramUpdateReceipt).count() == 0
+    finally:
+        await client.close()

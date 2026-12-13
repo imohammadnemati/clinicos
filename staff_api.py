@@ -11,7 +11,7 @@ from urllib.parse import parse_qsl
 from aiohttp import web
 from config import BOT_TOKEN
 from database import SessionLocal
-from models import Staff
+from models import Clinic, Staff
 from platform_admin import authorize_clinic_bot_management, PlatformAuthorizationError
 from bot_registry import register_clinic_bot, BotRegistryError
 from webhook_gateway import (
@@ -98,7 +98,12 @@ async def security_and_auth_middleware(request, handler):
                         request["clinic_id"] = clinic_id
                         request["platform_access"] = True
                     else:
-                        staff = db.query(Staff).filter(Staff.telegram_id == identity["user_id"]).first()
+                        staff = db.query(Staff).join(
+                            Clinic, Clinic.id == Staff.clinic_id
+                        ).filter(
+                            Staff.telegram_id == identity["user_id"],
+                            Clinic.status == "active",
+                        ).first()
                         if not staff or not staff.clinic_id or staff.role not in STAFF_ROLES:
                             raise AuthenticationError("Staff membership required", "staff_membership_denied")
                         request["actor_id"] = staff.id

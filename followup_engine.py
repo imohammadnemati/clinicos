@@ -8,7 +8,7 @@ import logging
 from typing import Optional
 
 from database import SessionLocal
-from models import FollowupTask, Patient, PatientAlias, DataConsent
+from models import Clinic, FollowupTask, Patient, PatientAlias, DataConsent
 
 logger = logging.getLogger(__name__)
 MAX_MESSAGE_LENGTH = 2000
@@ -29,6 +29,12 @@ def schedule_followup(
         return None
     db = SessionLocal()
     try:
+        clinic = db.query(Clinic).filter(
+            Clinic.id == clinic_id,
+            Clinic.status == "active",
+        ).first()
+        if not clinic:
+            return None
         patient = db.query(Patient).filter(
             Patient.id == patient_id,
             Patient.clinic_id == clinic_id,
@@ -97,9 +103,12 @@ async def process_due_followups(now: Optional[datetime] = None, limit: int = 50)
     db = SessionLocal()
     result = {"sent": 0, "cancelled": 0, "failed": 0, "skipped": 0}
     try:
-        tasks = db.query(FollowupTask).filter(
+        tasks = db.query(FollowupTask).join(
+            Clinic, Clinic.id == FollowupTask.clinic_id
+        ).filter(
             FollowupTask.status == "pending",
             FollowupTask.due_at <= now,
+            Clinic.status == "active",
         ).order_by(FollowupTask.due_at, FollowupTask.id).with_for_update(
             skip_locked=True
         ).limit(limit).all()
@@ -188,7 +197,9 @@ def generate_policy_followups(now: Optional[datetime] = None, limit: int = 500) 
                 (FollowupWindow.clinic_id == Appointment.clinic_id)
                 & (FollowupWindow.service == Appointment.service),
             )
+            .join(Clinic, Clinic.id == Appointment.clinic_id)
             .filter(
+                Clinic.status == "active",
                 Appointment.status == "completed",
                 Appointment.appointment_date.isnot(None),
                 FollowupWindow.days_after >= 0,

@@ -21,6 +21,8 @@ def test_initial_migration_creates_schema_and_version_table(tmp_path):
             _upgrade(connection)
             tables = set(inspect(connection).get_table_names())
             assert "clinics" in tables
+            assert "status" in {column["name"] for column in inspect(connection).get_columns("clinics")}
+            assert "deleted_at" in {column["name"] for column in inspect(connection).get_columns("clinics")}
             assert "patients" in tables
             assert "appointments" in tables
             assert "followup_tasks" in tables
@@ -32,7 +34,7 @@ def test_initial_migration_creates_schema_and_version_table(tmp_path):
             assert "processing_started_at" in {column["name"] for column in inspect(connection).get_columns("telegram_update_receipts")}
             assert "webhook_route_id" in {column["name"] for column in inspect(connection).get_columns("clinic_bots")}
             assert "alembic_version" in tables
-            assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == "20261213_0007"
+            assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == "20261213_0008"
     finally:
         engine.dispose()
 
@@ -55,7 +57,8 @@ def test_initial_migration_preserves_existing_legacy_data(tmp_path):
                 text("SELECT name FROM clinics WHERE subdomain = 'legacy-clinic'")
             ).scalar_one()
             assert row == "Legacy Clinic"
-            assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == "20261213_0007"
+            assert connection.execute(text("SELECT status FROM clinics WHERE subdomain = 'legacy-clinic'")).scalar_one() == "active"
+            assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == "20261213_0008"
     finally:
         engine.dispose()
 
@@ -91,6 +94,6 @@ def test_faq_migration_upgrades_legacy_knowledge_table(tmp_path):
                 "SELECT status, source_count, language FROM knowledge_items WHERE id = 1"
             )).one()
             assert tuple(row) == ("approved", 1, "fa")
-            assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == "20261213_0007"
+            assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == "20261213_0008"
     finally:
         engine.dispose()

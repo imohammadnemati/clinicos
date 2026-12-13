@@ -6,8 +6,10 @@ from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup, WebAppI
 from telegram.ext import CommandHandler, CallbackQueryHandler, ConversationHandler, MessageHandler, filters, ContextTypes
 
 from database import SessionLocal
-from config import WEBAPP_URL
-from platform_admin import PlatformAuthorizationError, PlatformAdminValidationError, list_clinics, get_clinic_overview, create_clinic, authorize_clinic_bot_management
+from models import PlatformUser
+from config import WEBAPP_URL, WEBHOOK_BASE_URL
+from bot_registry import activate_clinic_bot, suspend_clinic_bot, revoke_clinic_bot, BotRegistryError
+from platform_admin import PlatformAuthorizationError, PlatformAdminValidationError, list_clinics, get_clinic_overview, create_clinic, authorize_clinic_bot_management, update_clinic_lifecycle
 
 logger = logging.getLogger(__name__)
 PLATFORM_CLINICS_BUTTON = "🏥 مدیریت کلینیک‌ها"
@@ -16,7 +18,7 @@ CLINIC_NAME, CLINIC_SLUG, CLINIC_OWNER = range(70, 73)
 
 def _clinic_list_markup(clinics):
     rows = [
-        [InlineKeyboardButton(f"{item['name']} · {item['bot_status']}", callback_data=f"platform_clinic:{item['clinic_id']}")]
+        [InlineKeyboardButton(f"{item['name']} · {item['status']} · ربات: {item['bot_status']}", callback_data=f"platform_clinic:{item['clinic_id']}")]
         for item in clinics
     ]
     rows.append([InlineKeyboardButton("➕ افزودن کلینیک", callback_data="platform_add_clinic")])
@@ -73,6 +75,7 @@ async def clinic_selected(update: Update, context: ContextTypes.DEFAULT_TYPE):
     lines = [
         f"🏥 {overview['name']}", "", f"شناسه: {overview['clinic_id']}",
         f"زیردامنه: {overview['subdomain'] or 'تنظیم نشده'}",
+        f"وضعیت کلینیک: {overview['status']}",
         f"وضعیت ربات: {bot['status']}", f"نام ربات: {bot_label}", "",
         "📊 آمار عملیاتی", f"کارمندان: {overview['staff_count']}",
         f"بیماران: {overview['patient_count']}", f"لیدها: {overview['lead_count']}",
@@ -83,7 +86,19 @@ async def clinic_selected(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "این نما فقط آمار تجمیعی را نمایش می‌دهد؛ دسترسی به پرونده‌های پزشکی نیازمند مجوز جداگانه و ثبت در گزارش ممیزی است.",
     ]
     buttons = []
-    if WEBAPP_URL:
+    if overview["status"] in {"pending", "suspended"}:
+        buttons.append([InlineKeyboardButton("▶️ فعال‌سازی کلینیک", callback_data=f"platform_clinic_activate:{clinic_id}")])
+    if overview["status"] in {"pending", "active"}:
+        buttons.append([InlineKeyboardButton("⏸ تعلیق کلینیک", callback_data=f"platform_clinic_suspend:{clinic_id}")])
+    if overview["status"] in {"pending", "active", "suspended"}:
+        buttons.append([InlineKeyboardButton("🗑 حذف کلینیک", callback_data=f"platform_clinic_delete_confirm:{clinic_id}")])
+    if overview["status"] == "active" and bot["status"] in {"pending", "suspended"}:
+        buttons.append([InlineKeyboardButton("▶️ فعال‌سازی ربات", callback_data=f"platform_bot_activate:{clinic_id}")])
+    if bot["status"] in {"active", "pending"}:
+        buttons.append([InlineKeyboardButton("⏸ تعلیق ربات", callback_data=f"platform_bot_suspend:{clinic_id}")])
+    if bot["status"] in {"active", "pending", "suspended"}:
+        buttons.append([InlineKeyboardButton("🗑 حذف اتصال ربات", callback_data=f"platform_bot_revoke:{clinic_id}")])
+    if WEBAPP_URL and overview["status"] != "deleted":
         connect_url = WEBAPP_URL.rstrip("/") + f"/connect-bot?clinic_id={clinic_id}"
         buttons.append([InlineKeyboardButton("🔗 اتصال ربات اختصاصی", web_app=WebAppInfo(url=connect_url))])
     buttons.append([InlineKeyboardButton("⬅️ بازگشت به فهرست کلینیک‌ها", callback_data="platform_clinics_back")])
@@ -225,5 +240,137 @@ def register_platform_handlers(app):
             CommandHandler("cancel", cancel_add_clinic),
         ],
     ))
+    app.add_handler(CallbackQueryHandler(clinic_lifecycle_action, pattern=r"^platform_clinic_(?:activate|suspend|delete_confirm|delete):"))
+    app.add_handler(CallbackQueryHandler(clinic_bot_lifecycle_action, pattern=r"^platform_bot_(?:activate|suspend|revoke):"))
     app.add_handler(CallbackQueryHandler(clinic_selected, pattern=r"^platform_clinic:"))
     app.add_handler(CallbackQueryHandler(clinics_back, pattern=r"^platform_clinics_back$"))
+
+
+async def clinic_bot_lifecycle_action(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Platform Owner controls activation, suspension, and disconnection of a clinic bot."""
+    query = update.callback_query
+    await query.answer()
+    try:
+        action, raw_clinic_id = query.data.split(":", 1)
+        clinic_id = int(raw_clinic_id)
+        if clinic_id <= 0:
+            raise ValueError
+    except (ValueError, AttributeError):
+        await query.edit_message_text("درخواست مدیریت ربات معتبر نیست.")
+        return
+
+    db = SessionLocal()
+    try:
+        # Enforce Platform Owner authority before any lifecycle mutation.
+        get_clinic_overview(db, update.effective_user.id, clinic_id)
+        actor_platform_user_id = db.query(PlatformUser.id).filter(
+            PlatformUser.telegram_id == update.effective_user.id,
+            PlatformUser.status == "active",
+        ).scalar()
+        if actor_platform_user_id is None:
+            raise PlatformAuthorizationError("Platform Owner access is required.")
+        if action == "platform_bot_activate":
+            result = activate_clinic_bot(db, clinic_id, actor_platform_user_id, WEBHOOK_BASE_URL)
+            message = f"✅ ربات @{result['username']} فعال شد و Webhook تنظیم شد."
+        elif action == "platform_bot_suspend":
+            result = suspend_clinic_bot(db, clinic_id, actor_platform_user_id)
+            message = (
+                f"⏸ ربات @{result['username']} تعلیق شد. اطلاعات کلینیک حفظ شده است."
+                if result.get("webhook_removed") else
+                f"⏸ ربات @{result['username']} در Clinicos تعلیق شد؛ تلگرام در دسترس نبود و پاک‌سازی Webhook کامل نشد، اما سرور پیام‌های آن را رد می‌کند."
+            )
+        elif action == "platform_bot_revoke":
+            result = revoke_clinic_bot(db, clinic_id, update.effective_user.id)
+            message = (
+                f"🗑 اتصال ربات @{result['username']} حذف شد؛ سوابق کلینیک باقی مانده‌اند."
+                if result.get("webhook_removed") else
+                f"🗑 اتصال ربات @{result['username']} در Clinicos حذف شد؛ Webhook تلگرام قابل پاک‌سازی نبود، اما توکن محلی پاک و مسیر غیرفعال شد."
+            )
+        else:
+            await query.edit_message_text("عملیات ناشناخته است.")
+            return
+    except PlatformAuthorizationError:
+        await query.edit_message_text("⛔ فقط مدیر مرکزی مجاز به این عملیات است.")
+        return
+    except BotRegistryError as exc:
+        await query.edit_message_text(f"❌ عملیات انجام نشد: {exc}")
+        return
+    except Exception:
+        logger.exception("Platform clinic bot lifecycle action failed clinic_id=%s", clinic_id)
+        await query.edit_message_text("❌ عملیات انجام نشد. وضعیت قبلی حفظ شده است.")
+        return
+    finally:
+        db.close()
+
+    await query.edit_message_text(message)
+    await show_platform_clinics(update, update.effective_user.id)
+
+
+async def clinic_lifecycle_action(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Platform Owner controls clinic activation, suspension, and soft deletion."""
+    query = update.callback_query
+    await query.answer()
+    try:
+        action, raw_clinic_id = query.data.split(":", 1)
+        clinic_id = int(raw_clinic_id)
+        if clinic_id <= 0:
+            raise ValueError
+    except (ValueError, AttributeError):
+        await query.edit_message_text("درخواست مدیریت کلینیک معتبر نیست.")
+        return
+
+    if action == "platform_clinic_delete_confirm":
+        markup = InlineKeyboardMarkup([
+            [InlineKeyboardButton("تأیید حذف کلینیک", callback_data=f"platform_clinic_delete:{clinic_id}")],
+            [InlineKeyboardButton("انصراف", callback_data=f"platform_clinic:{clinic_id}")],
+        ])
+        await query.edit_message_text(
+            "⚠️ کلینیک از دسترس خارج و به وضعیت حذف‌شده منتقل می‌شود. اتصال ربات نیز لغو خواهد شد؛ "
+            "اما پرونده‌ها و سوابق بیماران حذف فیزیکی نمی‌شوند.",
+            reply_markup=markup,
+        )
+        return
+
+    db = SessionLocal()
+    try:
+        overview = get_clinic_overview(db, update.effective_user.id, clinic_id)
+        actor_id = db.query(PlatformUser.id).filter(
+            PlatformUser.telegram_id == update.effective_user.id,
+            PlatformUser.status == "active",
+        ).scalar()
+        if actor_id is None:
+            raise PlatformAuthorizationError("Platform Owner access is required.")
+
+        if action == "platform_clinic_activate":
+            result = update_clinic_lifecycle(db, update.effective_user.id, clinic_id, "activate")
+            message = f"✅ کلینیک «{result['name']}» فعال شد. فعال‌سازی ربات مرحله جداگانه‌ای است."
+        elif action == "platform_clinic_suspend":
+            result = update_clinic_lifecycle(db, update.effective_user.id, clinic_id, "suspend")
+            if overview["bot"]["status"] in {"active", "pending"}:
+                suspend_clinic_bot(db, clinic_id, actor_id)
+            message = f"⏸ کلینیک «{result['name']}» تعلیق شد؛ دسترسی و دریافت پیام متوقف شد."
+        elif action == "platform_clinic_delete":
+            result = update_clinic_lifecycle(db, update.effective_user.id, clinic_id, "delete")
+            if overview["bot"]["status"] != "revoked" and overview["bot"]["status"] != "not_connected":
+                revoke_clinic_bot(db, clinic_id, actor_id)
+            message = f"🗑 کلینیک «{result['name']}» حذف نرم شد. سوابق و پرونده‌های پزشکی حفظ شده‌اند."
+        else:
+            await query.edit_message_text("عملیات ناشناخته است.")
+            return
+    except (PlatformAuthorizationError, PlatformAdminValidationError) as exc:
+        await query.edit_message_text(f"❌ {exc}")
+        return
+    except BotRegistryError as exc:
+        # Clinic status is already blocked locally; webhook cleanup may have failed remotely.
+        logger.warning("Clinic bot cleanup incomplete clinic_id=%s", clinic_id)
+        await query.edit_message_text(f"⚠️ وضعیت کلینیک تغییر کرد، اما پاک‌سازی کامل ربات نیازمند بررسی است: {exc}")
+        return
+    except Exception:
+        logger.exception("Platform clinic lifecycle action failed clinic_id=%s", clinic_id)
+        await query.edit_message_text("❌ عملیات انجام نشد یا نیازمند بررسی است.")
+        return
+    finally:
+        db.close()
+
+    await query.edit_message_text(message)
+    await show_platform_clinics(update, update.effective_user.id)

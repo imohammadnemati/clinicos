@@ -16,6 +16,8 @@ class Clinic(Base):
     id = Column(Integer, primary_key=True)
     name = Column(String(200))
     subdomain = Column(String(100), unique=True)
+    status = Column(String(20), nullable=False, default='active', server_default='active', index=True)
+    deleted_at = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
 
 
