@@ -9,6 +9,7 @@ import os
 # ========== Telegram ==========
 BOT_TOKEN = os.getenv("BOT_TOKEN", "")
 WEBAPP_URL = os.getenv("WEBAPP_URL", "").strip()
+WEBHOOK_BASE_URL = os.getenv("WEBHOOK_BASE_URL", WEBAPP_URL).strip()
 OWNER_TELEGRAM_ID = int(os.getenv("OWNER_TELEGRAM_ID", "0"))
 
 # ========== Telegram bot credential encryption ==========
