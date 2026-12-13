@@ -240,12 +240,17 @@ def suspend_clinic_bot(db, clinic_id: int, actor_platform_user_id: int) -> dict:
     if not bot or bot.status not in {"pending", "active"}:
         raise BotRegistryError("Only a pending or active clinic bot can be suspended.")
     credentials = get_bot_runtime_credentials(db, bot.id)
-    _telegram_webhook_request(credentials["token"], "deleteWebhook", {
-        "drop_pending_updates": True,
-    })
+    webhook_removed = True
+    try:
+        _telegram_webhook_request(credentials["token"], "deleteWebhook", {
+            "drop_pending_updates": True,
+        })
+    except BotRegistryError:
+        # Local suspension is the safety boundary even when Telegram is unreachable.
+        webhook_removed = False
     now = datetime.utcnow()
     bot.status = "suspended"
-    bot.last_error_code = None
+    bot.last_error_code = None if webhook_removed else "telegram_webhook_cleanup_failed"
     bot.updated_at = now
     db.add(PlatformAuditLog(
         actor_platform_user_id=actor_platform_user_id,
@@ -253,11 +258,11 @@ def suspend_clinic_bot(db, clinic_id: int, actor_platform_user_id: int) -> dict:
         action="clinic_bot.suspended",
         target_type="clinic_bot",
         target_id=str(bot.id),
-        metadata_json={"webhook_removed": True, "pending_telegram_updates_dropped": True},
+        metadata_json={"webhook_removed": webhook_removed, "pending_telegram_updates_dropped": webhook_removed},
         created_at=now,
     ))
     db.commit()
-    return {"clinic_id": clinic_id, "status": "suspended", "username": bot.username}
+    return {"clinic_id": clinic_id, "status": "suspended", "username": bot.username, "webhook_removed": webhook_removed}
 
 
 def revoke_clinic_bot(db, clinic_id: int, actor_platform_user_id: int) -> dict:
@@ -268,9 +273,14 @@ def revoke_clinic_bot(db, clinic_id: int, actor_platform_user_id: int) -> dict:
     if not bot or bot.status == "revoked":
         raise BotRegistryError("This clinic has no connected bot to delete.")
     credentials = get_bot_runtime_credentials(db, bot.id)
-    _telegram_webhook_request(credentials["token"], "deleteWebhook", {
-        "drop_pending_updates": True,
-    })
+    webhook_removed = True
+    try:
+        _telegram_webhook_request(credentials["token"], "deleteWebhook", {
+            "drop_pending_updates": True,
+        })
+    except BotRegistryError:
+        # Revoke locally regardless; the gateway will reject any stale Telegram delivery.
+        webhook_removed = False
     now = datetime.utcnow()
     db.query(TelegramUpdateReceipt).filter(
         TelegramUpdateReceipt.clinic_bot_id == bot.id,
@@ -286,7 +296,7 @@ def revoke_clinic_bot(db, clinic_id: int, actor_platform_user_id: int) -> dict:
     bot.webhook_secret_ciphertext = None
     bot.webhook_secret_hash = None
     bot.webhook_route_id = None
-    bot.last_error_code = None
+    bot.last_error_code = None if webhook_removed else "telegram_webhook_cleanup_failed"
     bot.updated_at = now
     db.add(PlatformAuditLog(
         actor_platform_user_id=actor_platform_user_id,
@@ -294,8 +304,8 @@ def revoke_clinic_bot(db, clinic_id: int, actor_platform_user_id: int) -> dict:
         action="clinic_bot.revoked",
         target_type="clinic_bot",
         target_id=str(bot.id),
-        metadata_json={"credentials_cleared": True, "clinic_data_preserved": True},
+        metadata_json={"credentials_cleared": True, "clinic_data_preserved": True, "webhook_removed": webhook_removed},
         created_at=now,
     ))
     db.commit()
-    return {"clinic_id": clinic_id, "status": "revoked", "username": bot.username}
+    return {"clinic_id": clinic_id, "status": "revoked", "username": bot.username, "webhook_removed": webhook_removed}
