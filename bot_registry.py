@@ -99,6 +99,8 @@ def register_clinic_bot(db, clinic_id: int, token: str, actor_platform_user_id: 
     clinic = db.query(Clinic).filter(Clinic.id == clinic_id).first()
     if not clinic:
         raise BotRegistryError("Clinic was not found.")
+    if clinic.status == "deleted":
+        raise BotRegistryError("A deleted clinic cannot connect a bot.")
     identity = verify_telegram_bot_token(token)
     existing_bot = db.query(ClinicBot).filter(
         ClinicBot.telegram_bot_id == identity["telegram_bot_id"]
@@ -204,6 +206,9 @@ def activate_clinic_bot(db, clinic_id: int, actor_platform_user_id: int, webhook
     base_url = (webhook_base_url or "").strip().rstrip("/")
     if not base_url.startswith("https://"):
         raise BotRegistryError("A public HTTPS webhook base URL is not configured.")
+    clinic = db.query(Clinic).filter(Clinic.id == clinic_id).first()
+    if not clinic or clinic.status != "active":
+        raise BotRegistryError("Activate the clinic before activating its bot.")
     bot = db.query(ClinicBot).filter(ClinicBot.clinic_id == clinic_id).with_for_update().first()
     if not bot or bot.status not in {"pending", "suspended"}:
         raise BotRegistryError("Only a pending or suspended clinic bot can be activated.")
