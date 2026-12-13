@@ -110,6 +110,7 @@ def register_clinic_bot(db, clinic_id: int, token: str, actor_platform_user_id: 
         raise BotRegistryError("This clinic already has a different bot connected. Revoke it before replacing.")
     encrypted_token, key_version = encrypt_bot_secret(token)
     webhook_secret = secrets.token_urlsafe(32)
+    webhook_route_id = secrets.token_urlsafe(24)
     encrypted_webhook_secret, _ = encrypt_bot_secret(webhook_secret, key_version)
     now = datetime.utcnow()
     if clinic_bot is None:
@@ -121,6 +122,7 @@ def register_clinic_bot(db, clinic_id: int, token: str, actor_platform_user_id: 
             token_ciphertext=encrypted_token,
             webhook_secret_ciphertext=encrypted_webhook_secret,
             webhook_secret_hash=hashlib.sha256(webhook_secret.encode("utf-8")).hexdigest(),
+            webhook_route_id=webhook_route_id,
             encryption_key_version=key_version,
             status="pending",
             last_verified_at=now,
@@ -135,6 +137,7 @@ def register_clinic_bot(db, clinic_id: int, token: str, actor_platform_user_id: 
         clinic_bot.token_ciphertext = encrypted_token
         clinic_bot.webhook_secret_ciphertext = encrypted_webhook_secret
         clinic_bot.webhook_secret_hash = hashlib.sha256(webhook_secret.encode("utf-8")).hexdigest()
+        clinic_bot.webhook_route_id = clinic_bot.webhook_route_id or webhook_route_id
         clinic_bot.encryption_key_version = key_version
         clinic_bot.status = "pending"
         clinic_bot.last_verified_at = now
