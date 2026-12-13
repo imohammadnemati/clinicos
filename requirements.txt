@@ -9,7 +9,7 @@ python-telegram-bot==22.8
 httpx==0.28.1
 
 # Web Framework & Async
-aiohttp==3.9.1
+aiohttp>=3.10.11,<4.0.0
 
 # Database
 cryptography>=44.0.0,<47.0.0

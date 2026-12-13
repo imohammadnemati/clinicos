@@ -3,7 +3,12 @@ import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
-from models import Base, Clinic, PlatformAuditLog, PlatformUser, ClinicMembership, Patient
+from models import (
+    Base, Clinic, PlatformAuditLog, PlatformUser, ClinicMembership, Patient,
+    Staff, PatientAlias, PatientProfile, PatientMemory, Session, ConversationState,
+    RawMessage, Event, Lead, PipelineHistory, Appointment, ClinicBot,
+    TelegramUpdateReceipt, FacialAnalysis, FacialLandmarks,
+)
 from platform_admin import (
     PlatformAuthorizationError,
     PlatformAdminValidationError,
@@ -11,6 +16,7 @@ from platform_admin import (
     get_clinic_overview,
     list_clinics,
     update_clinic_lifecycle,
+    purge_clinic_data,
 )
 
 
@@ -100,3 +106,97 @@ def test_deleted_clinic_cannot_be_reactivated(db):
     update_clinic_lifecycle(db, 1001, clinic.id, "delete")
     with pytest.raises(PlatformAdminValidationError):
         update_clinic_lifecycle(db, 1001, clinic.id, "activate")
+
+
+
+def test_permanent_purge_removes_clinic_data_and_dependents_but_preserves_shared_users(db):
+    db.add(Clinic(id=2, name="Other Clinic", subdomain="other"))
+    shared_user = db.query(PlatformUser).filter_by(telegram_id=2002).one()
+    owner = db.query(PlatformUser).filter_by(telegram_id=1001).one()
+    db.add_all([
+        ClinicMembership(platform_user_id=shared_user.id, clinic_id=1, role="owner", status="active"),
+        ClinicMembership(platform_user_id=shared_user.id, clinic_id=2, role="owner", status="active"),
+        Staff(id=10, clinic_id=1, telegram_id=1010, name="Clinic Staff", role="doctor"),
+        Patient(id=10, clinic_id=1, name="Clinic Patient"),
+        Patient(id=20, clinic_id=2, name="Other Patient"),
+    ])
+    db.flush()
+    patient = db.query(Patient).filter_by(id=10).one()
+    staff = db.query(Staff).filter_by(id=10).one()
+    session = Session(id=10, clinic_id=1, patient_id=patient.id)
+    bot = ClinicBot(
+        id=10, clinic_id=1, telegram_bot_id=90010, username="clinic_test_bot",
+        token_ciphertext="encrypted-token", status="active",
+    )
+    db.add_all([
+        PatientAlias(patient_id=patient.id, platform="telegram", external_user_id="123"),
+        PatientProfile(patient_id=patient.id),
+        PatientMemory(patient_id=patient.id, memory_type="preference", memory_text="synthetic"),
+        session,
+        bot,
+    ])
+    db.flush()
+    db.add_all([
+        ConversationState(session_id=session.id, current_goal="inquiry"),
+        RawMessage(id=10, clinic_id=1, patient_id=patient.id, session_id=session.id,
+                   platform="telegram", external_user_id="123", message_text="synthetic"),
+        FacialAnalysis(id=10, patient_id=patient.id, clinic_id=1, performed_by=staff.id),
+        TelegramUpdateReceipt(
+            id=10, clinic_bot_id=bot.id, clinic_id=1, update_id=90010,
+            payload={"message": {"text": "synthetic"}}, status="processed",
+        ),
+    ])
+    db.flush()
+    db.add(FacialLandmarks(analysis_id=10, view="front", landmarks=[]))
+    db.add(Event(
+        id=10, clinic_id=1, raw_message_id=10, session_id=session.id,
+        patient_id=patient.id, intent_type="inquiry",
+    ))
+    db.flush()
+    db.add(Lead(id=10, clinic_id=1, patient_id=patient.id, event_id=10, service="test"))
+    db.flush()
+    db.add_all([
+        PipelineHistory(lead_id=10, stage="new", changed_by=staff.id),
+        Appointment(clinic_id=1, lead_id=10, patient_id=patient.id, service="test"),
+    ])
+    db.commit()
+
+    update_clinic_lifecycle(db, 1001, 1, "delete")
+    result = purge_clinic_data(db, 1001, 1, "Default Clinic")
+
+    assert db.query(Clinic).filter_by(id=1).count() == 0
+    assert db.query(ClinicBot).filter_by(clinic_id=1).count() == 0
+    assert db.query(TelegramUpdateReceipt).filter_by(clinic_id=1).count() == 0
+    assert db.query(Patient).filter_by(clinic_id=1).count() == 0
+    assert db.query(PatientAlias).count() == 0
+    assert db.query(PatientProfile).count() == 0
+    assert db.query(PatientMemory).count() == 0
+    assert db.query(Session).filter_by(clinic_id=1).count() == 0
+    assert db.query(ConversationState).count() == 0
+    assert db.query(RawMessage).filter_by(clinic_id=1).count() == 0
+    assert db.query(Event).filter_by(clinic_id=1).count() == 0
+    assert db.query(Lead).filter_by(clinic_id=1).count() == 0
+    assert db.query(PipelineHistory).count() == 0
+    assert db.query(Appointment).filter_by(clinic_id=1).count() == 0
+    assert db.query(FacialAnalysis).filter_by(clinic_id=1).count() == 0
+    assert db.query(FacialLandmarks).count() == 0
+    assert db.query(Staff).filter_by(clinic_id=1).count() == 0
+    assert db.query(ClinicMembership).filter_by(clinic_id=1).count() == 0
+
+    # A tenant's purge must not remove another clinic or a shared platform identity.
+    assert db.query(Clinic).filter_by(id=2).count() == 1
+    assert db.query(Patient).filter_by(id=20, clinic_id=2).count() == 1
+    assert db.query(PlatformUser).filter_by(id=shared_user.id).count() == 1
+    audit = db.query(PlatformAuditLog).filter_by(action="platform.clinic.purged").one()
+    assert audit.clinic_id is None
+    assert audit.metadata_json["removed_record_counts"]
+    assert result["removed_record_counts"]["clinics"] == 1
+
+
+def test_permanent_purge_requires_soft_deleted_clinic_and_exact_name(db):
+    with pytest.raises(PlatformAdminValidationError):
+        purge_clinic_data(db, 1001, 1, "Default Clinic")
+    update_clinic_lifecycle(db, 1001, 1, "delete")
+    with pytest.raises(PlatformAdminValidationError):
+        purge_clinic_data(db, 1001, 1, "wrong name")
+    assert db.query(Clinic).filter_by(id=1).count() == 1
