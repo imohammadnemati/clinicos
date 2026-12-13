@@ -150,3 +150,15 @@ def test_suspend_and_revoke_fail_closed_when_telegram_cleanup_fails(db_session, 
     assert revoked["webhook_removed"] is False
     assert stored.status == "revoked"
     assert stored.token_ciphertext == ""
+
+
+def test_bot_cannot_be_activated_while_clinic_is_suspended(db_session, monkeypatch):
+    _configure_key(monkeypatch)
+    monkeypatch.setattr(bot_registry, "verify_telegram_bot_token", lambda token: {
+        "telegram_bot_id": 123456789, "username": "ClinicTestBot", "display_name": "Clinic Test"
+    })
+    bot_registry.register_clinic_bot(db_session, 1, "123456789:super-secret-token")
+    db_session.query(Clinic).filter_by(id=1).update({"status": "suspended"})
+    db_session.commit()
+    with pytest.raises(bot_registry.BotRegistryError, match="Activate the clinic"):
+        bot_registry.activate_clinic_bot(db_session, 1, 9001, "https://clinicos-staff-api.example")
