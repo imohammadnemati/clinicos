@@ -123,5 +123,6 @@ async def test_worker_reclaims_expired_processing_lease(worker_db, monkeypatch):
 
     monkeypatch.setattr(worker, "process_patient_message", fake_process)
     assert await worker.process_receipt(101) == "processed"
-    assert receipt.status == "processed"
-    assert receipt.attempts == 1
+    refreshed = worker_db.query(TelegramUpdateReceipt).filter_by(id=101).one()
+    assert refreshed.status == "processed"
+    assert refreshed.attempts == 1
