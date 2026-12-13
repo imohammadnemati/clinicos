@@ -125,3 +125,28 @@ def test_clinic_bot_can_activate_suspend_reactivate_and_revoke_without_deleting_
     assert stored.webhook_secret_ciphertext is None
     assert stored.webhook_route_id is None
     assert db_session.query(Clinic).filter_by(id=1).count() == 1
+
+
+def test_suspend_and_revoke_fail_closed_when_telegram_cleanup_fails(db_session, monkeypatch):
+    _configure_key(monkeypatch)
+    monkeypatch.setattr(bot_registry, "verify_telegram_bot_token", lambda token: {
+        "telegram_bot_id": 123456789, "username": "ClinicTestBot", "display_name": "Clinic Test"
+    })
+    bot_registry.register_clinic_bot(db_session, 1, "123456789:super-secret-token")
+
+    def telegram_unavailable(*args, **kwargs):
+        raise bot_registry.BotRegistryError("Telegram webhook operation failed.")
+
+    monkeypatch.setattr(bot_registry, "_telegram_webhook_request", telegram_unavailable)
+    suspended = bot_registry.suspend_clinic_bot(db_session, 1, 9001)
+    stored = db_session.query(ClinicBot).one()
+    assert suspended["status"] == "suspended"
+    assert suspended["webhook_removed"] is False
+    assert stored.status == "suspended"
+    assert stored.last_error_code == "telegram_webhook_cleanup_failed"
+
+    revoked = bot_registry.revoke_clinic_bot(db_session, 1, 9001)
+    assert revoked["status"] == "revoked"
+    assert revoked["webhook_removed"] is False
+    assert stored.status == "revoked"
+    assert stored.token_ciphertext == ""
