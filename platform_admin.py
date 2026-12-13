@@ -6,7 +6,7 @@ return patient-identifiable data to cross-tenant platform views.
 import re
 from datetime import datetime
 
-from sqlalchemy import delete, or_, select, update
+from sqlalchemy import and_, delete, or_, select, update
 
 from models import (
     Base, Appointment, AppointmentRequest, Clinic, ClinicBot, ClinicMembership,
@@ -301,8 +301,9 @@ def purge_clinic_data(db, actor_telegram_id: int, clinic_id: int, confirmation_n
                 parent_pk = next(iter(parent.primary_key.columns))
                 parent_scope = scope_predicate(parent, trail)
                 if parent_scope is not None:
-                    predicates.append(column.in_(select(parent_pk).where(parent_scope)))
-        return or_(*predicates) if predicates else None
+                    references_target = column.in_(select(parent_pk).where(parent_scope))
+                    predicates.append(or_(column.is_(None), references_target) if column.nullable else references_target)
+        return and_(*predicates) if predicates else None
 
     removed = {}
     try:
@@ -332,8 +333,9 @@ def purge_clinic_data(db, actor_telegram_id: int, clinic_id: int, confirmation_n
                         parent_pk = next(iter(parent.primary_key.columns))
                         parent_scope = scope_predicate(parent)
                         if parent_scope is not None:
-                            predicates.append(column.in_(select(parent_pk).where(parent_scope)))
-                predicate = or_(*predicates) if predicates else None
+                            references_target = column.in_(select(parent_pk).where(parent_scope))
+                            predicates.append(or_(column.is_(None), references_target) if column.nullable else references_target)
+                predicate = and_(*predicates) if predicates else None
             if predicate is not None:
                 result = db.execute(delete(table).where(predicate))
                 if result.rowcount:
