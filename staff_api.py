@@ -20,6 +20,7 @@ from secretary_copilot import get_secretary_briefing
 from weekly_report import build_weekly_report
 
 logger = logging.getLogger(__name__)
+logger.warning("central_bot_token_fingerprint service=staff_api sha256=%s configured=%s", hashlib.sha256(BOT_TOKEN.encode()).hexdigest()[:12] if BOT_TOKEN else "missing", bool(BOT_TOKEN))
 ROOT = Path(__file__).resolve().parent
 INIT_DATA_MAX_AGE_SECONDS = 3600
 STAFF_ROLES = {"owner", "doctor", "secretary"}
