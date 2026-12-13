@@ -23,6 +23,7 @@ from models import ClinicBot, TelegramUpdateReceipt
 from tenant_update_worker import process_receipt, receipt_recovery_loop
 
 logger = logging.getLogger(__name__)
+RECEIPT_RECOVERY_TASK = web.AppKey("receipt_recovery_task", asyncio.Task)
 
 
 def schedule_receipt_processing(receipt_id):
@@ -30,12 +31,12 @@ def schedule_receipt_processing(receipt_id):
     asyncio.create_task(process_receipt(receipt_id))
 
 
-async def _start_recovery(app):
-    app["receipt_recovery_task"] = asyncio.create_task(receipt_recovery_loop())
+async def start_receipt_recovery(app):
+    app[RECEIPT_RECOVERY_TASK] = asyncio.create_task(receipt_recovery_loop())
 
 
-async def _stop_recovery(app):
-    task = app.get("receipt_recovery_task")
+async def stop_receipt_recovery(app):
+    task = app.get(RECEIPT_RECOVERY_TASK)
     if task:
         task.cancel()
         try:
@@ -122,8 +123,8 @@ def create_app():
     app = web.Application(client_max_size=MAX_UPDATE_BYTES)
     app.router.add_get("/health", health)
     app.router.add_post("/telegram/{route_id}", receive_update)
-    app.on_startup.append(_start_recovery)
-    app.on_cleanup.append(_stop_recovery)
+    app.on_startup.append(start_receipt_recovery)
+    app.on_cleanup.append(stop_receipt_recovery)
     return app
 
 
