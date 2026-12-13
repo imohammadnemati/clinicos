@@ -65,8 +65,9 @@ async def test_worker_processes_text_in_trusted_clinic_context(worker_db, monkey
     assert result == "processed"
     assert calls == [(1, "telegram", "777", "سلام", None)]
     receipt = worker_db.query(TelegramUpdateReceipt).filter_by(id=101).one()
-    assert receipt.status == "processed"
-    assert receipt.attempts == 1
+    refreshed = worker_db.query(TelegramUpdateReceipt).filter_by(id=101).one()
+    assert refreshed.status == "processed"
+    assert refreshed.attempts == 1
     assert receipt.processing_started_at is None
     assert receipt.processed_at is not None
 
