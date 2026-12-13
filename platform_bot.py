@@ -98,7 +98,7 @@ async def clinic_selected(update: Update, context: ContextTypes.DEFAULT_TYPE):
         buttons.append([InlineKeyboardButton("⏸ تعلیق ربات", callback_data=f"platform_bot_suspend:{clinic_id}")])
     if bot["status"] in {"active", "pending", "suspended"}:
         buttons.append([InlineKeyboardButton("🗑 حذف اتصال ربات", callback_data=f"platform_bot_revoke:{clinic_id}")])
-    if WEBAPP_URL:
+    if WEBAPP_URL and overview["status"] != "deleted":
         connect_url = WEBAPP_URL.rstrip("/") + f"/connect-bot?clinic_id={clinic_id}"
         buttons.append([InlineKeyboardButton("🔗 اتصال ربات اختصاصی", web_app=WebAppInfo(url=connect_url))])
     buttons.append([InlineKeyboardButton("⬅️ بازگشت به فهرست کلینیک‌ها", callback_data="platform_clinics_back")])
