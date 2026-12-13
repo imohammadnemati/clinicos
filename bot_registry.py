@@ -244,14 +244,14 @@ def suspend_clinic_bot(db, clinic_id: int, actor_platform_user_id: int) -> dict:
     bot = db.query(ClinicBot).filter(ClinicBot.clinic_id == clinic_id).with_for_update().first()
     if not bot or bot.status not in {"pending", "active"}:
         raise BotRegistryError("Only a pending or active clinic bot can be suspended.")
-    credentials = get_bot_runtime_credentials(db, bot.id)
     webhook_removed = True
     try:
+        credentials = get_bot_runtime_credentials(db, bot.id)
         _telegram_webhook_request(credentials["token"], "deleteWebhook", {
             "drop_pending_updates": True,
         })
     except BotRegistryError:
-        # Local suspension is the safety boundary even when Telegram is unreachable.
+        # Local suspension is the safety boundary even when credentials/Telegram fail.
         webhook_removed = False
     now = datetime.utcnow()
     bot.status = "suspended"
@@ -277,9 +277,9 @@ def revoke_clinic_bot(db, clinic_id: int, actor_platform_user_id: int) -> dict:
     bot = db.query(ClinicBot).filter(ClinicBot.clinic_id == clinic_id).with_for_update().first()
     if not bot or bot.status == "revoked":
         raise BotRegistryError("This clinic has no connected bot to delete.")
-    credentials = get_bot_runtime_credentials(db, bot.id)
     webhook_removed = True
     try:
+        credentials = get_bot_runtime_credentials(db, bot.id)
         _telegram_webhook_request(credentials["token"], "deleteWebhook", {
             "drop_pending_updates": True,
         })
