@@ -155,7 +155,7 @@ service before onboarding real clinics.
 
 ## Tenant Telegram Webhook Gateway (staging implementation)
 
-The tenant webhook ingress is implemented in `webhook_gateway.py` as a separate aiohttp process:
+The tenant webhook ingress is implemented in `webhook_gateway.py` and is currently mounted at `POST /telegram/{opaque_route_id}` on the existing Staff API service. This avoids provisioning another Railway service while the staging workspace is at its resource limit. The module can also run as a separate aiohttp process later:
 
 - Each registered clinic bot receives an opaque, random webhook route identifier; the route contains no Telegram bot token or clinic ID.
 - Only a bot whose registry status is `active` can deliver updates. Newly registered bots remain `pending`.
@@ -164,4 +164,4 @@ The tenant webhook ingress is implemented in `webhook_gateway.py` as a separate 
 - The gateway acknowledges only after the receipt transaction commits. Duplicate updates receive a successful duplicate acknowledgement.
 - The gateway currently provides authenticated durable ingress only. A dedicated consumer/worker must process pending receipts with a trusted clinic context before any tenant bot is activated.
 
-Run locally with `python webhook_gateway.py`; the service exposes `GET /health` and `POST /telegram/{opaque_route_id}`. Do not point a real bot's webhook at this service until the update consumer and end-to-end clinic-isolation checks are deployed.
+Run the integrated API with the existing Staff API process. For isolated local testing, `python webhook_gateway.py` exposes `GET /health` and `POST /telegram/{opaque_route_id}`. Do not point a real bot's webhook at this route until the update consumer and end-to-end clinic-isolation checks are deployed.
