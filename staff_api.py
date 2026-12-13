@@ -14,6 +14,7 @@ from database import SessionLocal
 from models import Staff
 from platform_admin import authorize_clinic_bot_management, PlatformAuthorizationError
 from bot_registry import register_clinic_bot, BotRegistryError
+from webhook_gateway import receive_update as receive_tenant_webhook_update
 from faq_engine import list_faq_items, approve_faq, reject_faq
 from followup_engine import list_followups, cancel_followup
 from secretary_copilot import get_secretary_briefing
@@ -246,10 +247,12 @@ async def connect_bot_page(_request):
 
 
 def create_app():
-    app = web.Application(middlewares=[security_and_auth_middleware], client_max_size=16 * 1024)
+    app = web.Application(middlewares=[security_and_auth_middleware], client_max_size=1024 * 1024)
     app.router.add_get("/health", health)
     app.router.add_get("/", dashboard_page)
     app.router.add_get("/connect-bot", connect_bot_page)
+    # Telegram authenticates this route with the per-bot secret header; Mini App auth is not used here.
+    app.router.add_post("/telegram/{route_id}", receive_tenant_webhook_update)
     app.router.add_get("/api/v1/dashboard", dashboard)
     app.router.add_post("/api/v1/platform/clinics/{clinic_id}/bot", connect_clinic_bot)
     app.router.add_get("/api/v1/followups", followups)
