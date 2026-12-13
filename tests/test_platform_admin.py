@@ -10,6 +10,7 @@ from platform_admin import (
     create_clinic,
     get_clinic_overview,
     list_clinics,
+    update_clinic_lifecycle,
 )
 
 
@@ -72,3 +73,30 @@ def test_create_clinic_rejects_duplicate_or_unsafe_subdomain(db):
         create_clinic(db, 1001, "Another Clinic", "default", 3003)
     with pytest.raises(PlatformAdminValidationError):
         create_clinic(db, 1001, "Another Clinic", "Bad Slug", 3003)
+
+
+def test_new_clinic_starts_pending_and_can_be_activated_suspended_and_soft_deleted(db):
+    result = create_clinic(db, 1001, "Clinic Lifecycle", "clinic-lifecycle", 3004)
+    clinic = db.query(Clinic).filter_by(id=result["clinic_id"]).one()
+    assert clinic.status == "pending"
+
+    activated = update_clinic_lifecycle(db, 1001, clinic.id, "activate")
+    assert activated["status"] == "active"
+    suspended = update_clinic_lifecycle(db, 1001, clinic.id, "suspend")
+    assert suspended["status"] == "suspended"
+    deleted = update_clinic_lifecycle(db, 1001, clinic.id, "delete")
+    assert deleted["status"] == "deleted"
+    assert clinic.deleted_at is not None
+    assert db.query(Clinic).filter_by(id=clinic.id).count() == 1
+    assert db.query(PlatformAuditLog).filter(
+        PlatformAuditLog.clinic_id == clinic.id,
+        PlatformAuditLog.action == "platform.clinic.soft_deleted",
+    ).count() == 1
+
+
+def test_deleted_clinic_cannot_be_reactivated(db):
+    create_clinic(db, 1001, "Clinic Archived", "clinic-archived", 3005)
+    clinic = db.query(Clinic).filter_by(subdomain="clinic-archived").one()
+    update_clinic_lifecycle(db, 1001, clinic.id, "delete")
+    with pytest.raises(PlatformAdminValidationError):
+        update_clinic_lifecycle(db, 1001, clinic.id, "activate")
