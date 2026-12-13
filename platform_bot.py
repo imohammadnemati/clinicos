@@ -9,11 +9,11 @@ from database import SessionLocal
 from models import PlatformUser
 from config import WEBAPP_URL, WEBHOOK_BASE_URL
 from bot_registry import activate_clinic_bot, suspend_clinic_bot, revoke_clinic_bot, BotRegistryError
-from platform_admin import PlatformAuthorizationError, PlatformAdminValidationError, list_clinics, get_clinic_overview, create_clinic, authorize_clinic_bot_management, update_clinic_lifecycle
+from platform_admin import PlatformAuthorizationError, PlatformAdminValidationError, list_clinics, get_clinic_overview, create_clinic, authorize_clinic_bot_management, update_clinic_lifecycle, purge_clinic_data
 
 logger = logging.getLogger(__name__)
 PLATFORM_CLINICS_BUTTON = "🏥 مدیریت کلینیک‌ها"
-CLINIC_NAME, CLINIC_SLUG, CLINIC_OWNER = range(70, 73)
+CLINIC_NAME, CLINIC_SLUG, CLINIC_OWNER, PURGE_CLINIC_CONFIRM = range(70, 74)
 
 
 def _clinic_list_markup(clinics):
@@ -225,6 +225,111 @@ async def connect_bot_command(update: Update, context: ContextTypes.DEFAULT_TYPE
     )
 
 
+
+
+async def purge_clinic_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    await query.answer()
+    try:
+        clinic_id = int(query.data.rsplit(":", 1)[1])
+        if clinic_id <= 0:
+            raise ValueError
+    except (ValueError, IndexError):
+        await query.edit_message_text("شناسه کلینیک معتبر نیست.")
+        return ConversationHandler.END
+
+    db = SessionLocal()
+    try:
+        overview = get_clinic_overview(db, update.effective_user.id, clinic_id)
+        if overview["status"] != "deleted":
+            await query.edit_message_text("برای پاک‌سازی دائمی، ابتدا باید کلینیک را حذف نرم کنید.")
+            return ConversationHandler.END
+        context.user_data["platform_purge_clinic"] = {
+            "clinic_id": clinic_id,
+            "name": overview["name"],
+        }
+    except PlatformAuthorizationError:
+        await query.edit_message_text("⛔ فقط مدیر مرکزی مجاز به این عملیات است.")
+        return ConversationHandler.END
+    except PlatformAdminValidationError:
+        await query.edit_message_text("کلینیک موردنظر پیدا نشد.")
+        return ConversationHandler.END
+    finally:
+        db.close()
+
+    await query.edit_message_text(
+        "☠️ هشدار: این عملیات برگشت‌ناپذیر است. تمام اطلاعات کلینیک، بیماران، پیام‌ها، حافظه‌ها، "
+        "نوبت‌ها، لیدها، دانش اختصاصی، گزارش‌ها، اعضا، Webhook و اطلاعات ثبت‌شده ربات از Clinicos پاک می‌شوند.\n\n"
+        "حساب‌های سراسری کاربران پلتفرم حذف نمی‌شوند. برای تأیید، نام دقیق کلینیک را ارسال کن:\n"
+        f"«{overview['name']}»\n\n"
+        "اگر توکن ربات قبلاً در BotFather صادر شده، پس از پاک‌سازی آن را نیز از BotFather لغو کن.\n"
+        "برای انصراف /cancel را بفرست."
+    )
+    return PURGE_CLINIC_CONFIRM
+
+
+async def purge_clinic_confirm(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    pending = context.user_data.get("platform_purge_clinic") or {}
+    clinic_id = pending.get("clinic_id")
+    clinic_name = pending.get("name")
+    typed_name = (update.message.text or "").strip()
+    if not clinic_id or typed_name != clinic_name:
+        await update.message.reply_text(
+            "نام کلینیک دقیقاً مطابقت ندارد؛ عملیات انجام نشد. نام را دقیقاً وارد کن یا /cancel بزن."
+        )
+        return PURGE_CLINIC_CONFIRM
+
+    db = SessionLocal()
+    webhook_removed = True
+    try:
+        overview = get_clinic_overview(db, update.effective_user.id, clinic_id)
+        actor_id = db.query(PlatformUser.id).filter(
+            PlatformUser.telegram_id == update.effective_user.id,
+            PlatformUser.status == "active",
+        ).scalar()
+        if actor_id is None:
+            raise PlatformAuthorizationError("Platform Owner access is required.")
+        bot_status = overview["bot"]["status"]
+        if bot_status not in {"revoked", "not_connected"}:
+            revoke_result = revoke_clinic_bot(db, clinic_id, actor_id)
+            webhook_removed = bool(revoke_result.get("webhook_removed"))
+        result = purge_clinic_data(db, update.effective_user.id, clinic_id, typed_name)
+    except (PlatformAuthorizationError, PlatformAdminValidationError) as exc:
+        await update.message.reply_text(f"❌ {exc}")
+        return ConversationHandler.END
+    except Exception:
+        logger.exception("Permanent clinic purge failed clinic_id=%s", clinic_id)
+        await update.message.reply_text(
+            "❌ پاک‌سازی کامل نشد. کلینیک همچنان حذف‌شده و از دسترس خارج است؛ برای جلوگیری از حذف ناقص، وضعیت را بررسی می‌کنیم."
+        )
+        return ConversationHandler.END
+    finally:
+        db.close()
+
+    context.user_data.pop("platform_purge_clinic", None)
+    count = sum(result["removed_record_counts"].values())
+    message = (
+        "☠️ پاک‌سازی دائمی انجام شد.\n"
+        f"تعداد ردیف‌های حذف‌شده: {count}\n"
+        "اطلاعات کلینیک و داده‌های وابسته از دیتابیس Clinicos حذف شدند. حساب‌های سراسری کاربران حفظ شدند."
+    )
+    if not webhook_removed:
+        message += (
+            "\n⚠️ Webhook تلگرام از راه دور پاک نشد. توکن ذخیره‌شده در Clinicos حذف شده و مسیر محلی بسته است؛ "
+            "برای بی‌اعتبارسازی کامل توکن، آن را در BotFather لغو کن."
+        )
+    await update.message.reply_text(message)
+    await show_platform_clinics(update, update.effective_user.id)
+    return ConversationHandler.END
+
+
+async def cancel_purge_clinic(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    context.user_data.pop("platform_purge_clinic", None)
+    await update.effective_message.reply_text("پاک‌سازی دائمی لغو شد.")
+    return ConversationHandler.END
+
+
+
 def register_platform_handlers(app):
     app.add_handler(CommandHandler("clinics", platform_clinics_command))
     app.add_handler(CommandHandler("connect_bot", connect_bot_command))
@@ -239,6 +344,13 @@ def register_platform_handlers(app):
             CallbackQueryHandler(cancel_add_clinic, pattern=r"^platform_cancel_add$"),
             CommandHandler("cancel", cancel_add_clinic),
         ],
+    ))
+    app.add_handler(ConversationHandler(
+        entry_points=[CallbackQueryHandler(purge_clinic_start, pattern=r"^platform_clinic_purge_confirm:\\d+$")],
+        states={
+            PURGE_CLINIC_CONFIRM: [MessageHandler(filters.TEXT & ~filters.COMMAND, purge_clinic_confirm)],
+        },
+        fallbacks=[CommandHandler("cancel", cancel_purge_clinic)],
     ))
     app.add_handler(CallbackQueryHandler(clinic_lifecycle_action, pattern=r"^platform_clinic_(?:activate|suspend|delete_confirm|delete):"))
     app.add_handler(CallbackQueryHandler(clinic_bot_lifecycle_action, pattern=r"^platform_bot_(?:activate|suspend|revoke):"))
