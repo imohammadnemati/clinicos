@@ -19,7 +19,7 @@ from sqlalchemy.exc import IntegrityError
 
 from bot_registry import decrypt_bot_secret
 from database import SessionLocal
-from models import ClinicBot, TelegramUpdateReceipt
+from models import Clinic, ClinicBot, TelegramUpdateReceipt
 from tenant_update_worker import process_receipt, receipt_recovery_loop
 
 logger = logging.getLogger(__name__)
@@ -62,9 +62,12 @@ async def receive_update(request):
 
     db = SessionLocal()
     try:
-        bot = db.query(ClinicBot).filter(
+        bot = db.query(ClinicBot).join(
+            Clinic, Clinic.id == ClinicBot.clinic_id
+        ).filter(
             ClinicBot.webhook_route_id == route_id,
             ClinicBot.status == "active",
+            Clinic.status == "active",
         ).first()
         if bot is None or not bot.webhook_secret_ciphertext:
             raise web.HTTPNotFound()
