@@ -5,6 +5,7 @@ secret header, resolves an opaque route to one immutable clinic context, and
 persists each update once before acknowledging it. Processing is intentionally
 owned by a separate worker stage; this service never calls patient handlers.
 """
+import asyncio
 import hashlib
 import hmac
 import json
@@ -19,8 +20,28 @@ from sqlalchemy.exc import IntegrityError
 from bot_registry import decrypt_bot_secret
 from database import SessionLocal
 from models import ClinicBot, TelegramUpdateReceipt
+from tenant_update_worker import process_receipt, receipt_recovery_loop
 
 logger = logging.getLogger(__name__)
+
+
+def schedule_receipt_processing(receipt_id):
+    """Start best-effort immediate processing after the durable commit."""
+    asyncio.create_task(process_receipt(receipt_id))
+
+
+async def _start_recovery(app):
+    app["receipt_recovery_task"] = asyncio.create_task(receipt_recovery_loop())
+
+
+async def _stop_recovery(app):
+    task = app.get("receipt_recovery_task")
+    if task:
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
 ROUTE_PATTERN = re.compile(r"^[A-Za-z0-9_-]{24,64}$")
 MAX_UPDATE_BYTES = 1024 * 1024
 
@@ -88,6 +109,7 @@ async def receive_update(request):
         db.add(receipt)
         try:
             db.commit()
+            schedule_receipt_processing(receipt.id)
             return web.json_response({"ok": True, "accepted": True}, status=200)
         except IntegrityError:
             db.rollback()
@@ -100,6 +122,8 @@ def create_app():
     app = web.Application(client_max_size=MAX_UPDATE_BYTES)
     app.router.add_get("/health", health)
     app.router.add_post("/telegram/{route_id}", receive_update)
+    app.on_startup.append(_start_recovery)
+    app.on_cleanup.append(_stop_recovery)
     return app
 
 
