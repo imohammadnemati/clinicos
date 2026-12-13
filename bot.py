@@ -16,21 +16,27 @@ import requests
 from datetime import datetime, timedelta
 from typing import Optional
 
-from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup, ReplyKeyboardMarkup
+from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup, ReplyKeyboardMarkup, WebAppInfo
 from telegram.ext import (
     Application, CommandHandler, CallbackQueryHandler, MessageHandler,
     ConversationHandler, filters, ContextTypes
 )
-from config import BOT_TOKEN, OWNER_TELEGRAM_ID, GEMINI_API_KEY
+from config import BOT_TOKEN, OWNER_TELEGRAM_ID, GEMINI_API_KEY, WEBAPP_URL
 from database import SessionLocal, init_db
 from models import (
-    Clinic, Staff, Patient, PatientAlias, Lead, Appointment,
-    AppointmentRequest, PipelineHistory, EscalationLog, RawMessage
+    Clinic, Staff, Patient, PatientAlias, Lead, Appointment, PlatformUser,
+    AppointmentRequest, PipelineHistory, EscalationLog, RawMessage,
+    ClinicPersona, ClinicWorkingHours, FollowupWindow, ServicePrice
 )
 from patient_agent import process_patient_message, shutdown_llm_provider
 from appointment_engine import create_appointment_request, confirm_appointment, cancel_appointment, reschedule_appointment
 from kpi_engine import get_kpi_summary
 from scheduler import start_scheduler
+from followup_engine import list_followups, cancel_followup
+from faq_engine import list_faq_items, approve_faq, reject_faq
+from secretary_copilot import get_secretary_briefing
+from weekly_report import build_weekly_report
+from platform_bot import PLATFORM_CLINICS_BUTTON, platform_clinics_command, register_platform_handlers
 from i18n import get_text
 
 # Import role utilities
@@ -47,6 +53,10 @@ from handlers.facial_analysis import (
 )
 
 logging.basicConfig(level=logging.INFO)
+# HTTPX logs request URLs containing the Telegram bot token. Never emit them.
+logging.getLogger("httpx").setLevel(logging.WARNING)
+logging.getLogger("httpcore").setLevel(logging.WARNING)
+logging.getLogger("urllib3").setLevel(logging.WARNING)
 logger = logging.getLogger(__name__)
 
 # ========== Conversation States ==========
@@ -131,7 +141,7 @@ def set_user_language(user_id: int, lang: str, db, clinic_id: Optional[int] = No
 
     return False
 
-def get_main_keyboard(role: str, lang: str = "fa"):
+def get_main_keyboard(role: str, lang: str = "fa", platform_owner: bool = False):
     """Return dynamic keyboard with translated labels, including language change button."""
     if role == 'owner':
         buttons = [
@@ -157,6 +167,9 @@ def get_main_keyboard(role: str, lang: str = "fa"):
             [get_text("btn_human_receptionist", lang), get_text("btn_my_appointments", lang)]
         ]
     
+    if platform_owner:
+        buttons.append([PLATFORM_CLINICS_BUTTON])
+
     # Add Facial Analysis button for all roles (with role-appropriate label)
     buttons.append([get_text("btn_facial_analysis", lang)])
     
@@ -268,10 +281,140 @@ async def language_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def send_main_menu(update: Update, context: ContextTypes.DEFAULT_TYPE,
                          role: str, clinic_id: int, db, user_id: int, lang: str = "fa"):
     text = format_dashboard(role, clinic_id, db, user_id, lang)
-    keyboard = get_main_keyboard(role, lang)
+    is_platform_owner = db.query(PlatformUser).filter(
+        PlatformUser.telegram_id == user_id,
+        PlatformUser.role == "platform_owner",
+        PlatformUser.status == "active",
+    ).first() is not None
+    keyboard = get_main_keyboard(role, lang, platform_owner=is_platform_owner)
     await update.effective_message.reply_text(
         text, parse_mode='Markdown', reply_markup=keyboard
     )
+
+
+async def show_owner_clinic(update: Update, clinic_id: int, lang: str = "fa"):
+    db = SessionLocal()
+    try:
+        clinic = db.query(Clinic).filter(Clinic.id == clinic_id).first()
+        if not clinic:
+            await update.effective_message.reply_text("اطلاعات کلینیک پیدا نشد.")
+            return
+        staff_count = db.query(Staff).filter(Staff.clinic_id == clinic_id).count()
+        patient_count = db.query(Patient).filter(Patient.clinic_id == clinic_id).count()
+        await update.effective_message.reply_text(
+            "🏥 اطلاعات کلینیک\n\n"
+            f"نام: {clinic.name or 'ثبت نشده'}\n"
+            f"شناسه داخلی: {clinic.id}\n"
+            f"زیردامنه: {clinic.subdomain or 'تنظیم نشده'}\n"
+            f"کارمندان ثبت‌شده: {staff_count}\n"
+            f"بیماران ثبت‌شده: {patient_count}"
+        )
+    finally:
+        db.close()
+
+
+async def show_owner_settings(update: Update, clinic_id: int):
+    db = SessionLocal()
+    try:
+        persona = db.query(ClinicPersona).filter(
+            ClinicPersona.clinic_id == clinic_id
+        ).first()
+        hours = db.query(ClinicWorkingHours).filter(
+            ClinicWorkingHours.clinic_id == clinic_id
+        ).order_by(ClinicWorkingHours.id).all()
+        followups = db.query(FollowupWindow).filter(
+            FollowupWindow.clinic_id == clinic_id
+        ).order_by(FollowupWindow.days_after).all()
+        prices = db.query(ServicePrice).filter(
+            ServicePrice.clinic_id == clinic_id,
+            ServicePrice.effective_date <= datetime.utcnow(),
+        ).all()
+        now = datetime.utcnow()
+        prices = [p for p in prices if p.expires_at is None or p.expires_at > now]
+
+        lines = [
+            "⚙️ تنظیمات فعلی کلینیک",
+            "",
+            f"نام پاسخ‌گوی مجازی: {persona.receptionist_name if persona else 'سارا (پیش‌فرض)'}",
+            f"لحن پاسخ‌گویی: {persona.tone if persona else 'friendly (پیش‌فرض)'}",
+            f"رسمیت پاسخ‌گویی: {persona.formality if persona else 'semi-formal (پیش‌فرض)'}",
+            "",
+            "🕒 ساعات کاری:",
+        ]
+        if hours:
+            lines.extend(
+                f"• {h.start_time.strftime('%H:%M') if h.start_time else '--:--'} تا "
+                f"{h.end_time.strftime('%H:%M') if h.end_time else '--:--'}"
+                for h in hours
+            )
+        else:
+            lines.append("• ساعات کاری اختصاصی ثبت نشده است.")
+        lines.append("")
+        lines.append("🔁 قوانین پیگیری:")
+        lines.extend(
+            f"• {item.service or 'همه خدمات'}: {item.days_after} روز بعد"
+            for item in followups
+        ) if followups else lines.append("• هنوز قانونی ثبت نشده است.")
+        lines.append("")
+        lines.append(f"💵 قیمت‌های فعال ثبت‌شده: {len(prices)}")
+        lines.append("")
+        lines.append("این صفحه فعلاً وضعیت تنظیمات را نمایش می‌دهد؛ ویرایش تنظیمات از داخل ربات هنوز فعال نشده است.")
+        await update.effective_message.reply_text("\n".join(lines))
+    finally:
+        db.close()
+
+
+async def show_owner_revenue(update: Update, clinic_id: int):
+    now = datetime.utcnow()
+    month_start = datetime(now.year, now.month, 1)
+    db = SessionLocal()
+    try:
+        appointments = db.query(Appointment).filter(
+            Appointment.clinic_id == clinic_id,
+            Appointment.revenue.isnot(None),
+        ).all()
+        all_revenue = sum(float(a.revenue or 0) for a in appointments)
+        month_revenue = sum(
+            float(a.revenue or 0) for a in appointments
+            if a.appointment_date and a.appointment_date >= month_start
+        )
+        lines = [
+            "💰 گزارش درآمد ثبت‌شده",
+            "",
+            f"درآمد این ماه: {month_revenue:,.0f}",
+            f"درآمد کل ثبت‌شده: {all_revenue:,.0f}",
+            f"تعداد نوبت‌های دارای مبلغ: {len(appointments)}",
+            "",
+            "توجه: این ارقام فقط از مبالغ ثبت‌شده در نوبت‌ها محاسبه شده‌اند؛ داده ثبت‌نشده درآمد صفر محسوب نمی‌شود."
+        ]
+        await update.effective_message.reply_text("\n".join(lines))
+    finally:
+        db.close()
+
+
+async def show_owner_reports(update: Update, clinic_id: int):
+    db = SessionLocal()
+    try:
+        report = build_weekly_report(db, clinic_id)
+        current, trends = report["current"], report["trends"]
+        def trend(value):
+            return "بدون مبنای مقایسه" if value is None else f"{value:+.1f}%"
+        lines = [
+            "📈 گزارش هفتگی کلینیک",
+            f"بازه: {report['period_start']} تا {report['period_end']}",
+            f"روزهای دارای داده: {current['days_with_data']} از ۷",
+            f"پیام‌ها: {current['messages']}",
+            f"لیدهای جدید: {current['leads']} ({trend(trends['leads_percent'])})",
+            f"نوبت‌های ثبت‌شده: {current['booked']} ({trend(trends['booked_percent'])})",
+            f"نرخ تبدیل: {current['conversion_rate']}%",
+            f"ویزیت تکمیل‌شده: {current['completed']}",
+            f"عدم مراجعه: {current['no_shows']}",
+            f"درآمد ثبت‌شده: {current['revenue']:,.0f} ({trend(trends['revenue_percent'])})",
+        ]
+        await update.effective_message.reply_text("\n".join(lines))
+    finally:
+        db.close()
+
 
 async def main_menu_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     text = update.message.text
@@ -302,6 +445,10 @@ async def main_menu_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         btn_human = get_text("btn_human_receptionist", lang)
         btn_handoff = get_text("btn_handoff", lang)
         btn_staff = get_text("btn_staff", lang)
+        btn_clinic = get_text("btn_clinic", lang)
+        btn_settings = get_text("btn_settings", lang)
+        btn_revenue = get_text("btn_revenue", lang)
+        btn_reports = get_text("btn_reports", lang)
         btn_leads = get_text("btn_leads", lang)
         btn_today = get_text("btn_today", lang)
         btn_escalations = get_text("btn_escalations", lang)
@@ -311,7 +458,9 @@ async def main_menu_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         btn_ask = get_text("btn_ask_clinic", lang)
         btn_facial = get_text("btn_facial_analysis", lang)
 
-        if text in (btn_dashboard, btn_home):
+        if text == PLATFORM_CLINICS_BUTTON:
+            await platform_clinics_command(update, context)
+        elif text in (btn_dashboard, btn_home):
             await send_main_menu(update, context, role, clinic_id, db, user_id, lang)
         elif text == btn_book:
             await start_appointment_booking(update, context, clinic_id, lang)
@@ -319,6 +468,14 @@ async def main_menu_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await human_handoff(update, context, clinic_id, lang)
         elif text == btn_staff and role == 'owner':
             await show_staff_menu(update, context, clinic_id, lang)
+        elif text == btn_clinic and role == 'owner':
+            await show_owner_clinic(update, clinic_id, lang)
+        elif text == btn_settings and role == 'owner':
+            await show_owner_settings(update, clinic_id)
+        elif text == btn_revenue and role == 'owner':
+            await show_owner_revenue(update, clinic_id)
+        elif text == btn_reports and role == 'owner':
+            await show_owner_reports(update, clinic_id)
         elif text == btn_leads and role in ('secretary', 'owner'):
             await show_leads(update, context, clinic_id, lang)
         elif text == btn_today and role == 'doctor':
@@ -509,20 +666,61 @@ async def human_handoff(update: Update, context: ContextTypes.DEFAULT_TYPE,
         db.close()
 
 # ========== Staff Management ==========
-async def show_staff_menu(update: Update, context: ContextTypes.DEFAULT_TYPE,
-                           clinic_id: int, lang: str = "fa"):
+def staff_menu_markup(lang: str = "fa"):
     keyboard = [
         [InlineKeyboardButton(get_text("staff_add_doctor", lang), callback_data="staff_add_doctor")],
         [InlineKeyboardButton(get_text("staff_add_secretary", lang), callback_data="staff_add_secretary")],
-        [InlineKeyboardButton(get_text("staff_add_admin", lang), callback_data="staff_add_admin")],
         [InlineKeyboardButton(get_text("staff_list", lang), callback_data="staff_list")],
         [InlineKeyboardButton(get_text("staff_remove", lang), callback_data="staff_remove")],
         [InlineKeyboardButton(get_text("staff_back", lang), callback_data="staff_back")]
     ]
-    await update.message.reply_text(
+    return InlineKeyboardMarkup(keyboard)
+
+
+def staff_cancel_markup(lang: str = "fa"):
+    return InlineKeyboardMarkup([[
+        InlineKeyboardButton(get_text("staff_back", lang), callback_data="staff_cancel_add")
+    ]])
+
+
+async def show_staff_menu(update: Update, context: ContextTypes.DEFAULT_TYPE,
+                           clinic_id: int, lang: str = "fa"):
+    await update.effective_message.reply_text(
         get_text("staff_management_title", lang),
-        reply_markup=InlineKeyboardMarkup(keyboard)
+        reply_markup=staff_menu_markup(lang)
     )
+
+
+async def cancel_staff_add(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    user_id = update.effective_user.id
+    if get_user_role(user_id) != "owner":
+        if query:
+            await query.answer()
+            await query.edit_message_text("دسترسی مجاز نیست.")
+        else:
+            await update.effective_message.reply_text("دسترسی مجاز نیست.")
+        return ConversationHandler.END
+
+    db = SessionLocal()
+    try:
+        lang = get_user_language(user_id) or "fa"
+    finally:
+        db.close()
+    context.user_data.pop("new_staff_role", None)
+    context.user_data.pop("new_staff_id", None)
+    if query:
+        await query.answer()
+        await query.edit_message_text(
+            get_text("staff_management_title", lang),
+            reply_markup=staff_menu_markup(lang)
+        )
+    else:
+        await update.effective_message.reply_text(
+            get_text("staff_management_title", lang),
+            reply_markup=staff_menu_markup(lang)
+        )
+    return ConversationHandler.END
 
 async def staff_menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
@@ -554,8 +752,12 @@ async def staff_menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
     if data.startswith("staff_add"):
         role = data.split('_')[2]
         context.user_data['new_staff_role'] = role
+        if role not in ("doctor", "secretary"):
+            await query.edit_message_text("این نقش در سیستم پشتیبانی نمی‌شود.")
+            return ConversationHandler.END
         await query.edit_message_text(
-            get_text("staff_enter_id", lang).format(role=role)
+            get_text("staff_enter_id", lang).format(role=role),
+            reply_markup=staff_cancel_markup(lang)
         )
         return STAFF_ID
     elif data == "staff_list":
@@ -580,7 +782,8 @@ async def add_staff_id(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
         get_text("staff_confirm_add", lang).format(
             id=new_id, role=context.user_data['new_staff_role']
-        )
+        ),
+        reply_markup=staff_cancel_markup(lang)
     )
     return STAFF_CONFIRM
 
@@ -597,8 +800,13 @@ async def add_staff_confirm(update: Update, context: ContextTypes.DEFAULT_TYPE):
     finally:
         db.close()
 
-    if update.message.text.lower() not in ['بله', 'yes', 'بلي', 'yes']:
-        await update.message.reply_text(get_text("staff_remove_cancelled", lang))
+    if update.message.text.lower() not in ['بله', 'yes', 'بلي']:
+        context.user_data.pop("new_staff_role", None)
+        context.user_data.pop("new_staff_id", None)
+        await update.message.reply_text(
+            get_text("staff_remove_cancelled", lang),
+            reply_markup=staff_menu_markup(lang)
+        )
         return ConversationHandler.END
 
     db = SessionLocal()
@@ -634,6 +842,8 @@ async def add_staff_confirm(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text(get_text("staff_add_error", lang))
     finally:
         db.close()
+    context.user_data.pop("new_staff_role", None)
+    context.user_data.pop("new_staff_id", None)
     return ConversationHandler.END
 
 async def show_staff_list(update: Update, context: ContextTypes.DEFAULT_TYPE,
@@ -735,6 +945,221 @@ async def remove_staff_callback(update: Update, context: ContextTypes.DEFAULT_TY
         )
     finally:
         db.close()
+
+async def followups_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Show clinic-scoped pending and failed follow-up tasks to authorized staff."""
+    user_id = update.effective_user.id
+    role = get_user_role(user_id)
+    clinic_id = get_user_clinic_id(user_id)
+    if role not in ("owner", "doctor", "secretary") or clinic_id is None:
+        await update.message.reply_text("این بخش فقط برای اعضای مجاز تیم کلینیک فعال است.")
+        return
+
+    rows = list_followups(clinic_id, status="pending", limit=20)
+    failed = list_followups(clinic_id, status="failed", limit=20)
+    rows = rows + failed
+    if not rows:
+        await update.message.reply_text("پیگیری در انتظار یا ناموفق وجود ندارد.")
+        return
+
+    db = SessionLocal()
+    try:
+        lines = ["پیگیری‌های کلینیک (حداکثر ۴۰ مورد):"]
+        for item in rows:
+            patient = db.query(Patient).filter(
+                Patient.id == item["patient_id"],
+                Patient.clinic_id == clinic_id,
+            ).first()
+            patient_name = patient.name if patient else "بیمار نامشخص"
+            due = (item["due_at"] or "")[:16].replace("T", " ")
+            status_label = "ناموفق" if item["status"] == "failed" else "در انتظار"
+            lines.append(
+                f'#{item["id"]} | {patient_name} | {due} | {status_label}'
+            )
+        lines.append("لغو مورد: /cancel_followup شناسه")
+        await update.message.reply_text("\n".join(lines))
+    finally:
+        db.close()
+
+
+async def cancel_followup_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Cancel a pending follow-up only inside the authenticated staff clinic."""
+    user_id = update.effective_user.id
+    role = get_user_role(user_id)
+    clinic_id = get_user_clinic_id(user_id)
+    if role not in ("owner", "doctor", "secretary") or clinic_id is None:
+        await update.message.reply_text("دسترسی مجاز نیست.")
+        return
+    if not context.args or not context.args[0].isdigit():
+        await update.message.reply_text("فرمت صحیح: /cancel_followup شناسه")
+        return
+    cancelled = cancel_followup(int(context.args[0]), clinic_id)
+    await update.message.reply_text(
+        "پیگیری لغو شد." if cancelled else
+        "پیگیری پیدا نشد، متعلق به کلینیک شما نیست یا قبلاً پردازش شده است."
+    )
+
+
+async def faq_pending_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """List clinic-scoped FAQ drafts for authorized staff review."""
+    user_id = update.effective_user.id
+    role = get_user_role(user_id)
+    clinic_id = get_user_clinic_id(user_id)
+    if role not in ("owner", "doctor", "secretary") or clinic_id is None:
+        await update.message.reply_text("دسترسی مجاز نیست.")
+        return
+    db = SessionLocal()
+    try:
+        items = list_faq_items(db, clinic_id, status="pending", limit=15)
+        if not items:
+            await update.message.reply_text("پیشنهاد پرسش و پاسخ جدیدی برای بررسی وجود ندارد.")
+            return
+        lines = ["پرسش‌های پیشنهادی (نیازمند تأیید پزشک/مدیر):"]
+        for item in items:
+            question = (item["question"] or "").replace("\n", " ")[:180]
+            lines.append(
+                f'#{item["id"]} | تکرار: {item["source_count"]}\n'
+                f'سؤال: {question}\n'
+                f'پاسخ پیشنهادی: {(item["answer"] or "")[:300]}'
+            )
+        lines.append("تأیید: /faq_approve شناسه | رد: /faq_reject شناسه")
+        await update.message.reply_text("\n\n".join(lines))
+    finally:
+        db.close()
+
+
+async def _review_faq_command(update: Update, context: ContextTypes.DEFAULT_TYPE, action: str):
+    user_id = update.effective_user.id
+    role = get_user_role(user_id)
+    clinic_id = get_user_clinic_id(user_id)
+    if role not in ("owner", "doctor") or clinic_id is None:
+        await update.message.reply_text("فقط پزشک یا مدیر کلینیک می‌تواند پاسخ را تأیید یا رد کند.")
+        return
+    if not context.args or not context.args[0].isdigit():
+        await update.message.reply_text("شناسه معتبر وارد کنید.")
+        return
+    db = SessionLocal()
+    try:
+        staff = db.query(Staff).filter(
+            Staff.telegram_id == user_id,
+            Staff.clinic_id == clinic_id,
+            Staff.role.in_(("owner", "doctor")),
+        ).first()
+        if not staff:
+            await update.message.reply_text("هویت کارمند قابل تأیید نیست.")
+            return
+        faq_id = int(context.args[0])
+        changed = (
+            approve_faq(db, clinic_id, faq_id, staff.id)
+            if action == "approve"
+            else reject_faq(db, clinic_id, faq_id, staff.id)
+        )
+        if changed:
+            message = "پاسخ تأیید شد و از این پس فقط در صورت تطبیق سؤال قابل استفاده است." if action == "approve" else "پیشنهاد رد شد و در پاسخ‌گویی بیماران استفاده نمی‌شود."
+            await update.message.reply_text(message)
+        else:
+            await update.message.reply_text("مورد پیدا نشد، قبلاً بررسی شده یا متعلق به کلینیک شما نیست.")
+    finally:
+        db.close()
+
+
+async def faq_approve_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await _review_faq_command(update, context, "approve")
+
+
+async def faq_reject_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await _review_faq_command(update, context, "reject")
+
+
+async def secretary_briefing_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Show a read-only, clinic-scoped work queue for authorized staff."""
+    user_id = update.effective_user.id
+    role = get_user_role(user_id)
+    clinic_id = get_user_clinic_id(user_id)
+    if role not in ("owner", "doctor", "secretary") or clinic_id is None:
+        await update.message.reply_text("این گزارش فقط برای اعضای مجاز کلینیک فعال است.")
+        return
+    db = SessionLocal()
+    try:
+        report = get_secretary_briefing(db, clinic_id, limit=5)
+        lines = [
+            "گزارش عملیاتی منشی کلینیک",
+            f'درخواست نوبت در انتظار: {report["appointment_requests_count"]}',
+            f'ارجاع‌های انسانی باز: {report["human_handoffs_count"]}',
+            f'پیگیری در انتظار ارسال: {report["followups_pending"]}',
+            f'پیگیری ناموفق: {report["followups_failed"]}',
+            f'پاسخ FAQ نیازمند تأیید: {report["faq_candidates_pending"]}',
+        ]
+        if report["appointment_requests"]:
+            lines.append("\nدرخواست‌های نوبت:")
+            for item in report["appointment_requests"]:
+                when = (item["suggested_date"] or "زمان ثبت نشده")[:16].replace("T", " ")
+                lines.append(
+                    f'#{item["id"]} | {item["patient_name"]} | '
+                    f'{item["service"]} | {when}'
+                )
+        if report["human_handoffs"]:
+            lines.append("\nارجاع‌های نیازمند رسیدگی:")
+            for item in report["human_handoffs"]:
+                lines.append(
+                    f'#{item["id"]} | {item["patient_name"]} | {item["reason"]}'
+                )
+        lines.append("\nاین گزارش فقط وضعیت صف‌ها را نمایش می‌دهد و هیچ موردی را خودکار تأیید یا ارسال نمی‌کند.")
+        await update.message.reply_text("\n".join(lines))
+    finally:
+        db.close()
+
+
+async def weekly_report_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Show a clinic-scoped weekly KPI report to owner/doctor."""
+    user_id = update.effective_user.id
+    role = get_user_role(user_id)
+    clinic_id = get_user_clinic_id(user_id)
+    if role not in ("owner", "doctor") or clinic_id is None:
+        await update.message.reply_text("گزارش هفتگی فقط برای پزشک یا مدیر کلینیک فعال است.")
+        return
+    db = SessionLocal()
+    try:
+        report = build_weekly_report(db, clinic_id)
+        current = report["current"]
+        trends = report["trends"]
+
+        def trend_text(value):
+            if value is None:
+                return "داده مقایسه‌ای کافی نیست"
+            return f'{value:+.1f}%'
+
+        lines = [
+            "گزارش هفتگی کلینیک",
+            f'بازه: {report["period_start"]} تا {report["period_end"]}',
+            f'روزهای دارای داده: {current["days_with_data"]} از ۷',
+            f'پیام‌ها: {current["messages"]}',
+            f'سرنخ‌های جدید: {current["leads"]} ({trend_text(trends["leads_percent"])})',
+            f'نوبت‌های ثبت‌شده: {current["booked"]} ({trend_text(trends["booked_percent"])})',
+            f'نرخ تبدیل: {current["conversion_rate"]}%',
+            f'ویزیت‌های تکمیل‌شده: {current["completed"]}',
+            f'عدم مراجعه: {current["no_shows"]}',
+            f'درآمد ثبت‌شده: {current["revenue"]:,.0f} ({trend_text(trends["revenue_percent"])})',
+            f'برآورد درآمد ازدست‌رفته: {current["lost_revenue_estimate"]:,.0f}',
+        ]
+        if current["top_services"]:
+            lines.append("\nخدمات پرتکرار:")
+            lines.extend(
+                f'• {item["service"]}: {item["count"]}'
+                for item in current["top_services"]
+            )
+        if current["top_objections"]:
+            lines.append("\nاعتراض‌های پرتکرار:")
+            lines.extend(
+                f'• {item["category"]}: {item["count"]}'
+                for item in current["top_objections"]
+            )
+        if current["days_with_data"] < 7:
+            lines.append("\nتوجه: گزارش بر اساس داده‌های ثبت‌شده موجود است و روزهای فاقد KPI را صفر فرض نمی‌کند.")
+        await update.message.reply_text("\n".join(lines))
+    finally:
+        db.close()
+
 
 # ========== Other Feature Handlers ==========
 async def show_leads(update: Update, context: ContextTypes.DEFAULT_TYPE,
@@ -1041,21 +1466,47 @@ async def reschedule_appointment_command(update: Update, context: ContextTypes.D
         )
 
 
+
+async def staff_app_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Open the authenticated staff Mini App for verified clinic staff."""
+    user_id = update.effective_user.id
+    role = get_user_role(user_id)
+    clinic_id = get_user_clinic_id(user_id)
+    if role not in ("owner", "doctor", "secretary") or clinic_id is None:
+        await update.effective_message.reply_text("این بخش فقط برای اعضای مجاز تیم کلینیک فعال است.")
+        return
+    if not WEBAPP_URL:
+        await update.effective_message.reply_text("پنل مدیریتی هنوز پیکربندی نشده است.")
+        return
+    await update.effective_message.reply_text(
+        "برای ورود به پنل عملیات کلینیک، دکمه زیر را انتخاب کنید.",
+        reply_markup=InlineKeyboardMarkup([[
+            InlineKeyboardButton("باز کردن پنل کلینیک", web_app=WebAppInfo(url=WEBAPP_URL))
+        ]]),
+    )
+
+
 # ========== Error Handler ==========
 async def error_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    logger.error(f"Exception: {context.error}", exc_info=context.error)
-    if update and update.effective_message:
-        user_id = update.effective_user.id
-        db = SessionLocal()
+    logger.error("Unhandled Telegram update error: %s", context.error, exc_info=context.error)
+    if not update or not update.effective_message:
+        return
+
+    user = update.effective_user
+    user_id = user.id if user else None
+    lang = "fa"
+    if user_id:
         try:
-            lang = get_user_language(user_id) if user_id else "fa"
-            if not lang:
-                lang = "fa"
-        except:
-            lang = "fa"
-        finally:
-            db.close()
+            lang = get_user_language(user_id) or "fa"
+        except Exception:
+            logger.exception("Could not resolve language for error response")
+
+    try:
         await update.effective_message.reply_text(get_text("error_internal", lang))
+    except Exception:
+        # A failed Telegram API request must not trigger a second unhandled error
+        # while attempting to report the first one to the user.
+        logger.warning("Could not deliver the generic error response to Telegram.", exc_info=True)
 
 # ========== Startup Diagnostics ==========
 def startup_diagnostics():
@@ -1115,6 +1566,15 @@ def main():
     app.add_handler(CommandHandler("confirm_appt", confirm_appointment_command))
     app.add_handler(CommandHandler("cancel_appt", cancel_appointment_command))
     app.add_handler(CommandHandler("reschedule_appt", reschedule_appointment_command))
+    app.add_handler(CommandHandler("followups", followups_command))
+    app.add_handler(CommandHandler("cancel_followup", cancel_followup_command))
+    app.add_handler(CommandHandler("faq_pending", faq_pending_command))
+    app.add_handler(CommandHandler("faq_approve", faq_approve_command))
+    app.add_handler(CommandHandler("faq_reject", faq_reject_command))
+    app.add_handler(CommandHandler("secretary_briefing", secretary_briefing_command))
+    app.add_handler(CommandHandler("weekly_report", weekly_report_command))
+    app.add_handler(CommandHandler("staff_app", staff_app_command))
+    register_platform_handlers(app)
     app.add_handler(CallbackQueryHandler(language_callback, pattern='^lang_'))
     app.add_handler(ConversationHandler(
         entry_points=[CallbackQueryHandler(staff_menu_callback, pattern='^staff_add_')],
@@ -1122,7 +1582,10 @@ def main():
             STAFF_ID: [MessageHandler(filters.TEXT & ~filters.COMMAND, add_staff_id)],
             STAFF_CONFIRM: [MessageHandler(filters.TEXT & ~filters.COMMAND, add_staff_confirm)]
         },
-        fallbacks=[],
+        fallbacks=[
+            CallbackQueryHandler(cancel_staff_add, pattern=r"^staff_cancel_add$"),
+            CommandHandler("cancel", cancel_staff_add),
+        ],
     ))
     app.add_handler(CallbackQueryHandler(staff_menu_callback, pattern='^staff_'))
     app.add_handler(CallbackQueryHandler(remove_staff_callback, pattern='^remove_staff_'))

@@ -36,6 +36,7 @@ from lead_scorer import calculate_lead_score
 from language_detector import detect_language
 from medical_safety import check_medical_risk
 from working_hours import can_auto_reply
+from faq_engine import record_faq_candidate, find_approved_faq
 
 # Keep domain logic provider-agnostic; Gemini is injected behind this adapter.
 from llm.ai_service import GeminiAIService
@@ -213,65 +214,49 @@ async def update_conversation_state(
     db.commit()
 
 
-# ========== Auto-save knowledge ==========
-async def save_to_knowledge(clinic_id: int, question: str, answer: str, db):
-    """Save Q&A pair to KnowledgeItem for future reuse."""
+# ========== Governed FAQ candidate ingestion ==========
+async def save_to_knowledge(
+    clinic_id: int, question: str, answer: str, db, language: str = "fa"
+):
+    """Store generated Q&A as an unapproved FAQ candidate."""
+    savepoint = db.begin_nested()
     try:
-        existing = db.query(KnowledgeItem).filter(
-            KnowledgeItem.clinic_id == clinic_id,
-            KnowledgeItem.question_text == question,
-            KnowledgeItem.effective_date <= datetime.utcnow()
-        ).first()
-        if not existing:
-            new_knowledge = KnowledgeItem(
-                clinic_id=clinic_id,
-                question_text=question[:500],
-                answer_text=answer[:2000],
-                service="general",
-                version=1,
-                effective_date=datetime.utcnow(),
-                created_at=datetime.utcnow()
-            )
-            db.add(new_knowledge)
-            db.commit()
-            logger.info(f"✅ New knowledge saved: {question[:50]}...")
-        else:
-            # Update usage count or success rate if needed
-            existing.usage_count += 1
-            db.commit()
-    except Exception as e:
-        logger.warning(f"Failed to save knowledge: {e}")
+        record_faq_candidate(
+            db, clinic_id, question, answer,
+            service="general", language=language,
+        )
+        savepoint.commit()
+    except Exception:
+        savepoint.rollback()
+        logger.exception("Failed to record FAQ candidate")
 
 
-async def generate_reply(clinic_id: int, question: str, patient_id: int, lang: str, history: str, db) -> str:
-    """
-    Generate a reply using knowledge base if available, otherwise use LLM.
-    Automatically saves new Q&A pairs.
-    """
-    # First, check knowledge base
+async def generate_reply(
+    clinic_id: int, question: str, patient_id: int, lang: str,
+    history: str, db
+) -> str:
+    """Use only approved clinic FAQs; otherwise generate and queue a draft."""
     try:
-        knowledge = db.query(KnowledgeItem).filter(
-            KnowledgeItem.clinic_id == clinic_id,
-            KnowledgeItem.effective_date <= datetime.utcnow(),
-            KnowledgeItem.approved_by.isnot(None),
-            (KnowledgeItem.expires_at.is_(None) | (KnowledgeItem.expires_at > datetime.utcnow())),
-        ).order_by(KnowledgeItem.version.desc()).all()
-        for k in knowledge:
-            if k.question_text and k.question_text in question:
-                logger.info(f"📚 Answer from database: {k.question_text[:30]}...")
-                return k.answer_text
-    except Exception as e:
-        logger.warning(f"Knowledge base query failed: {e}")
+        approved_answer = find_approved_faq(
+            db, clinic_id, question, language=lang
+        )
+        if approved_answer:
+            logger.info("Responding from an approved clinic FAQ")
+            return approved_answer
+    except Exception:
+        logger.exception("Approved FAQ retrieval failed closed")
 
-    # Not found, use LLM
-    prompt = REPLY_PROMPTS.get(lang, REPLY_PROMPTS["en"]).format(history=history, question=question)
+    prompt = REPLY_PROMPTS.get(lang, REPLY_PROMPTS["en"]).format(
+        history=history, question=question
+    )
     try:
         answer = await _router.generate(prompt, task="conversation")
-        # Save for future
-        await save_to_knowledge(clinic_id, question, answer, db)
+        await save_to_knowledge(
+            clinic_id, question, answer, db, language=lang
+        )
         return answer
     except Exception as e:
-        logger.error(f"Router generate failed: {e}")
+        logger.error("Gemini reply generation failed: %s", e)
         return "⚠️ خطا در ارتباط با هوش مصنوعی. لطفاً دوباره تلاش کنید."
 
 

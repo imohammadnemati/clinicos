@@ -12,6 +12,7 @@ httpx==0.28.1
 aiohttp==3.9.1
 
 # Database
+cryptography>=44.0.0,<47.0.0
 SQLAlchemy==2.0.23
 psycopg2-binary==2.9.9
 alembic==1.13.0

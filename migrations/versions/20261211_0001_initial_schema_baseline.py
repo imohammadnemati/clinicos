@@ -18,7 +18,8 @@ depends_on = None
 def upgrade():
     # checkfirst=True is essential for databases created by the legacy
     # create_all bootstrap: existing tables remain untouched.
-    Base.metadata.create_all(bind=op.get_bind(), checkfirst=True)
+    tables = [table for table in Base.metadata.sorted_tables if table.name != "followup_tasks"]
+    Base.metadata.create_all(bind=op.get_bind(), tables=tables, checkfirst=True)
 
 
 def downgrade():

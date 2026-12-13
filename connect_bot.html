@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="referrer" content="no-referrer"><meta name="theme-color" content="#101a2a">
+<title>Clinicos | اتصال ربات کلینیک</title><script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+:root{color-scheme:dark;--bg:#0b1220;--panel:#131f31;--line:#26364d;--muted:#9aabc1;--text:#edf3fb;--accent:#65d5bd;--danger:#ff8c8c}
+*{box-sizing:border-box}body{margin:0;background:linear-gradient(145deg,#101d30,#0b1220 60%);color:var(--text);font-family:Tahoma,Arial,sans-serif;line-height:1.8}
+main{max-width:560px;margin:0 auto;padding:24px 16px 48px}.card{background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:20px}
+h1{font-size:21px;margin:0 0 6px}.muted{color:var(--muted);font-size:13px}.notice{margin:16px 0;padding:12px;border:1px solid var(--line);border-radius:12px;font-size:13px}
+label{display:block;margin:18px 0 7px;font-size:14px}input{width:100%;padding:14px;border:1px solid var(--line);border-radius:12px;background:#0b1220;color:var(--text);font:inherit;direction:ltr;text-align:left}
+button{width:100%;margin-top:16px;padding:13px;border:1px solid #267c73;border-radius:12px;background:#164b4a;color:white;font:inherit;font-weight:bold}
+button:disabled{opacity:.55}.success{color:var(--accent)}.error{color:var(--danger)}.small{font-size:12px;color:var(--muted);margin-top:14px}
+</style></head>
+<body><main><section class="card">
+<h1>اتصال ربات اختصاصی کلینیک</h1>
+<div class="muted" id="clinic">در حال بررسی دسترسی…</div>
+<div class="notice">توکن ربات را فقط از BotFather دریافت و در این فرم وارد کن. توکن از طریق HTTPS ارسال و در سرور رمزنگاری می‌شود؛ در پیام تلگرام ارسال نمی‌شود و در پنل نیز دوباره نمایش داده نخواهد شد.</div>
+<form id="form">
+<label for="token">توکن ربات تلگرام</label>
+<input id="token" name="token" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="256" required placeholder="123456789:AA..." />
+<button id="submit" type="submit">بررسی و اتصال امن</button>
+</form>
+<div id="result" class="small" role="status" aria-live="polite"></div>
+<div class="small">پس از تأیید توکن، اتصال در وضعیت «در انتظار فعال‌سازی» می‌ماند تا درگاه امن ربات‌ها آماده شود. این مرحله هیچ پیامی به بیماران ارسال نمی‌کند.</div>
+</section></main>
+<script>
+(function(){
+const tg=window.Telegram&&window.Telegram.WebApp;
+const params=new URLSearchParams(window.location.search);
+const clinicId=params.get("clinic_id");
+const form=document.getElementById("form"),input=document.getElementById("token"),button=document.getElementById("submit"),result=document.getElementById("result");
+if(tg){tg.ready();tg.expand();}
+document.getElementById("clinic").textContent=clinicId?"شناسه کلینیک: "+clinicId:"شناسه کلینیک نامعتبر است.";
+if(!tg||!tg.initData||!/^\d+$/.test(clinicId||"")){form.hidden=true;result.className="small error";result.textContent="این فرم باید از داخل ربات Clinicos باز شود و شناسه کلینیک معتبر داشته باشد.";return;}
+form.addEventListener("submit",async function(event){
+event.preventDefault();const token=input.value.trim();
+if(!token){return;}button.disabled=true;result.className="small";result.textContent="در حال بررسی توکن در تلگرام…";
+try{
+const response=await fetch("/api/v1/platform/clinics/"+encodeURIComponent(clinicId)+"/bot",{method:"POST",headers:{"Authorization":"tma "+tg.initData,"Content-Type":"application/json"},body:JSON.stringify({token})});
+const data=await response.json();
+if(!response.ok){throw new Error(data.error||"اتصال انجام نشد.");}
+input.value="";result.className="small success";result.textContent="ربات @"+data.bot_username+" با موفقیت تأیید و به‌صورت رمزنگاری‌شده ثبت شد. وضعیت: در انتظار فعال‌سازی درگاه.";
+button.textContent="توکن تأیید شد";
+}catch(error){result.className="small error";result.textContent=error.message||"خطای ارتباط با سرور.";}
+finally{button.disabled=false;}
+});
+})();
+</script></body></html>

@@ -61,21 +61,16 @@ def test_nested_prescriptive_fields_are_removed():
 
 def test_unapproved_or_expired_knowledge_is_not_used():
     from patient_agent import generate_reply
-    from models import KnowledgeItem
+    import asyncio
 
     db = MagicMock()
-    query = db.query.return_value
-    query.filter.return_value.order_by.return_value.all.return_value = []
     provider_answer = "Please consult the clinic team."
-    with patch("patient_agent._router.generate", new_callable=AsyncMock, return_value=provider_answer):
-        import asyncio
+    with patch("patient_agent.find_approved_faq", return_value=None) as faq_lookup, \
+         patch("patient_agent._router.generate", new_callable=AsyncMock, return_value=provider_answer):
         result = asyncio.run(generate_reply(7, "What is the price?", 3, "fa", "", db))
 
     assert result == provider_answer
-    filters = query.filter.call_args_list[0].args
-    rendered = " ".join(str(item) for item in filters)
-    assert "knowledge_items.approved_by IS NOT NULL" in rendered
-    assert "knowledge_items.expires_at IS NULL" in rendered or "knowledge_items.expires_at" in rendered
+    faq_lookup.assert_called_once_with(db, 7, "What is the price?", language="fa")
 
 
 def test_appointment_request_rejects_past_date_before_database_access():

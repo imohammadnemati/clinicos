@@ -1,0 +1,204 @@
+"""Platform Owner-only clinic administration services.
+
+This module exposes tenant metadata and aggregate counts only. It does not
+return patient-identifiable data to cross-tenant platform views.
+"""
+import re
+from datetime import datetime
+
+from models import (
+    Appointment, AppointmentRequest, Clinic, ClinicBot, ClinicMembership,
+    FollowupTask, KnowledgeItem, Lead, Patient, PlatformAuditLog,
+    PlatformUser, Staff,
+)
+
+
+class PlatformAuthorizationError(PermissionError):
+    pass
+
+
+class PlatformAdminValidationError(ValueError):
+    pass
+
+
+def _require_platform_owner(db, telegram_id: int) -> PlatformUser:
+    if not isinstance(telegram_id, int) or telegram_id <= 0:
+        raise PlatformAuthorizationError("Platform Owner access is required.")
+    actor = db.query(PlatformUser).filter(
+        PlatformUser.telegram_id == telegram_id,
+        PlatformUser.role == "platform_owner",
+        PlatformUser.status == "active",
+    ).first()
+    if not actor:
+        raise PlatformAuthorizationError("Platform Owner access is required.")
+    return actor
+
+
+def _clinic_counts(db, clinic_id: int) -> dict:
+    return {
+        "staff_count": db.query(Staff).filter(Staff.clinic_id == clinic_id).count(),
+        "patient_count": db.query(Patient).filter(Patient.clinic_id == clinic_id).count(),
+        "lead_count": db.query(Lead).filter(Lead.clinic_id == clinic_id).count(),
+        "appointment_count": db.query(Appointment).filter(Appointment.clinic_id == clinic_id).count(),
+        "pending_appointment_requests": db.query(AppointmentRequest).filter(
+            AppointmentRequest.clinic_id == clinic_id,
+            AppointmentRequest.status == "pending",
+        ).count(),
+        "pending_followups": db.query(FollowupTask).filter(
+            FollowupTask.clinic_id == clinic_id,
+            FollowupTask.status == "pending",
+        ).count(),
+        "pending_faqs": db.query(KnowledgeItem).filter(
+            KnowledgeItem.clinic_id == clinic_id,
+            KnowledgeItem.status == "pending",
+        ).count(),
+    }
+
+
+def list_clinics(db, actor_telegram_id: int) -> list[dict]:
+    """List clinic metadata and non-identifying operational counts."""
+    _require_platform_owner(db, actor_telegram_id)
+    clinics = db.query(Clinic).order_by(Clinic.id.asc()).all()
+    results = []
+    for clinic in clinics:
+        bot = db.query(ClinicBot).filter(ClinicBot.clinic_id == clinic.id).first()
+        results.append({
+            "clinic_id": clinic.id,
+            "name": clinic.name,
+            "subdomain": clinic.subdomain,
+            "bot_status": bot.status if bot else "not_connected",
+            "bot_username": bot.username if bot else None,
+            **_clinic_counts(db, clinic.id),
+        })
+    return results
+
+
+def get_clinic_overview(db, actor_telegram_id: int, clinic_id: int) -> dict:
+    """Return one clinic's aggregate operational overview; never returns patient records."""
+    actor = _require_platform_owner(db, actor_telegram_id)
+    clinic = db.query(Clinic).filter(Clinic.id == clinic_id).first()
+    if not clinic:
+        raise PlatformAdminValidationError("Clinic was not found.")
+    bot = db.query(ClinicBot).filter(ClinicBot.clinic_id == clinic_id).first()
+    owner_memberships = db.query(ClinicMembership).filter(
+        ClinicMembership.clinic_id == clinic_id,
+        ClinicMembership.role == "owner",
+        ClinicMembership.status == "active",
+    ).count()
+    now = datetime.utcnow()
+    db.add(PlatformAuditLog(
+        actor_platform_user_id=actor.id,
+        clinic_id=clinic_id,
+        action="platform.clinic.overview_viewed",
+        target_type="clinic",
+        target_id=str(clinic_id),
+        metadata_json={"view": "aggregate_overview"},
+        created_at=now,
+    ))
+    db.commit()
+    return {
+        "clinic_id": clinic.id,
+        "name": clinic.name,
+        "subdomain": clinic.subdomain,
+        "owner_membership_count": owner_memberships,
+        "bot": {
+            "status": bot.status,
+            "username": bot.username,
+            "telegram_bot_id": bot.telegram_bot_id,
+            "last_verified_at": bot.last_verified_at.isoformat() if bot.last_verified_at else None,
+        } if bot else {"status": "not_connected", "username": None, "telegram_bot_id": None, "last_verified_at": None},
+        **_clinic_counts(db, clinic_id),
+    }
+
+
+def create_clinic(
+    db,
+    actor_telegram_id: int,
+    name: str,
+    subdomain: str,
+    owner_telegram_id: int,
+) -> dict:
+    """Create a clinic and its first owner membership under Platform Owner authority."""
+    actor = _require_platform_owner(db, actor_telegram_id)
+    name = name.strip() if isinstance(name, str) else ""
+    subdomain = subdomain.strip().lower() if isinstance(subdomain, str) else ""
+    if not 2 <= len(name) <= 200:
+        raise PlatformAdminValidationError("Clinic name must contain 2 to 200 characters.")
+    if not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", subdomain):
+        raise PlatformAdminValidationError("Subdomain must use lowercase letters, numbers, and internal hyphens.")
+    if not isinstance(owner_telegram_id, int) or owner_telegram_id <= 0:
+        raise PlatformAdminValidationError("A valid clinic owner Telegram ID is required.")
+    if db.query(Clinic).filter(Clinic.subdomain == subdomain).first():
+        raise PlatformAdminValidationError("This subdomain is already in use.")
+
+    now = datetime.utcnow()
+    try:
+        clinic = Clinic(name=name, subdomain=subdomain, created_at=now)
+        db.add(clinic)
+        db.flush()
+        owner = db.query(PlatformUser).filter(
+            PlatformUser.telegram_id == owner_telegram_id
+        ).first()
+        if owner is None:
+            owner = PlatformUser(
+                telegram_id=owner_telegram_id,
+                role="clinic_user",
+                status="active",
+                created_at=now,
+                updated_at=now,
+            )
+            db.add(owner)
+            db.flush()
+        membership = ClinicMembership(
+            platform_user_id=owner.id,
+            clinic_id=clinic.id,
+            role="owner",
+            status="active",
+            invited_by_platform_user_id=actor.id,
+            created_at=now,
+        )
+        db.add(membership)
+        db.add(PlatformAuditLog(
+            actor_platform_user_id=actor.id,
+            clinic_id=clinic.id,
+            action="platform.clinic.created",
+            target_type="clinic",
+            target_id=str(clinic.id),
+            metadata_json={"subdomain": subdomain, "owner_telegram_id": owner_telegram_id},
+            created_at=now,
+        ))
+        db.commit()
+        return {
+            "clinic_id": clinic.id,
+            "name": clinic.name,
+            "subdomain": clinic.subdomain,
+            "owner_telegram_id": owner_telegram_id,
+            "status": "created",
+        }
+    except Exception:
+        db.rollback()
+        raise
+
+
+
+def authorize_clinic_bot_management(db, telegram_id: int, clinic_id: int) -> PlatformUser:
+    """Authorize a Platform Owner or the active owner of exactly this clinic."""
+    if not isinstance(telegram_id, int) or telegram_id <= 0 or not isinstance(clinic_id, int) or clinic_id <= 0:
+        raise PlatformAuthorizationError("Clinic bot management access is required.")
+    user = db.query(PlatformUser).filter(
+        PlatformUser.telegram_id == telegram_id,
+        PlatformUser.status == "active",
+    ).first()
+    if not user:
+        raise PlatformAuthorizationError("Clinic bot management access is required.")
+    if user.role == "platform_owner":
+        return user
+    membership = db.query(ClinicMembership).filter(
+        ClinicMembership.platform_user_id == user.id,
+        ClinicMembership.clinic_id == clinic_id,
+        ClinicMembership.role == "owner",
+        ClinicMembership.status == "active",
+    ).first()
+    if not membership:
+        raise PlatformAuthorizationError("Clinic bot management access is required.")
+    return user
