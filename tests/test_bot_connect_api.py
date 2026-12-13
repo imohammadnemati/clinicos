@@ -26,6 +26,25 @@ def signed_init_data(user_id, token):
     return urlencode(values)
 
 
+def signed_init_data_with_third_party_signature(user_id, token):
+    values = {
+        "auth_date": str(int(time.time())),
+        "query_id": "AAE-platform-test",
+        "user": json.dumps({"id": user_id, "first_name": "Doctor"}, separators=(",", ":")),
+    }
+    check = "\\n".join(f"{key}={value}" for key, value in sorted(values.items()))
+    secret = hmac.new(token.encode(), b"WebAppData", hashlib.sha256).digest()
+    values["hash"] = hmac.new(secret, check.encode(), hashlib.sha256).hexdigest()
+    values["signature"] = "independent-third-party-signature"
+    return urlencode(values)
+
+
+def test_init_data_hmac_accepts_independent_signature_field():
+    raw = signed_init_data_with_third_party_signature(202, "central-test-token")
+    identity = staff_api.validate_telegram_init_data(raw, "central-test-token")
+    assert identity["user_id"] == 202
+
+
 @pytest.fixture
 def database(monkeypatch):
     engine = create_engine("sqlite:///:memory:")
