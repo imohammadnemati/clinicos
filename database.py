@@ -15,7 +15,7 @@ import logging
 # This includes facial analysis models defined in models.py
 from models import (
     Clinic, Staff, Patient, PatientAlias, Session,
-    PlatformUser, ClinicMembership, ClinicBot, PlatformAuditLog,
+    PlatformUser, ClinicMembership, ClinicBot, TelegramUpdateReceipt, PlatformAuditLog,
     RawMessage, Event, PatientProfile, PatientMemory,
     ConversationState, Lead, PipelineHistory, Appointment,
     AppointmentRequest, ServicePrice, KnowledgeItem,
