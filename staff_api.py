@@ -20,7 +20,6 @@ from secretary_copilot import get_secretary_briefing
 from weekly_report import build_weekly_report
 
 logger = logging.getLogger(__name__)
-logger.warning("central_bot_token_fingerprint service=staff_api sha256=%s configured=%s", hashlib.sha256(BOT_TOKEN.encode()).hexdigest()[:12] if BOT_TOKEN else "missing", bool(BOT_TOKEN))
 ROOT = Path(__file__).resolve().parent
 INIT_DATA_MAX_AGE_SECONDS = 3600
 STAFF_ROLES = {"owner", "doctor", "secretary"}
@@ -50,26 +49,11 @@ def validate_telegram_init_data(init_data: str, bot_token: str, now=None) -> dic
         raise AuthenticationError("Malformed Telegram authentication data", "malformed_init_data")
     if len(received_hash) != 64:
         raise AuthenticationError("Invalid Telegram signature", "invalid_signature_format")
-    secret = hmac.new(bot_token.encode("utf-8"), b"WebAppData", hashlib.sha256).digest()
+    secret = hmac.new(b"WebAppData", bot_token.encode("utf-8"), hashlib.sha256).digest()
     check = "\n".join(f"{key}={value}" for key, value in sorted(values.items()))
     expected = hmac.new(secret, check.encode("utf-8"), hashlib.sha256).hexdigest()
     if not hmac.compare_digest(expected, received_hash):
-        # Telegram may include the independent third-party Ed25519 "signature"
-        # field in initData. It is not part of the bot-token HMAC payload on
-        # clients following the third-party validation format. Accept either
-        # canonical representation; every identity-bearing field remains HMAC-bound.
-        signature_excluded_match = False
-        if "signature" in values:
-            hmac_values = {key: value for key, value in values.items() if key != "signature"}
-            alternate_check = "\n".join(f"{key}={value}" for key, value in sorted(hmac_values.items()))
-            alternate = hmac.new(secret, alternate_check.encode("utf-8"), hashlib.sha256).hexdigest()
-            signature_excluded_match = hmac.compare_digest(alternate, received_hash)
-        logger.warning(
-            "telegram_initdata_hmac_mismatch signature_field_present=%s signature_excluded_match=%s fields=%s",
-            "signature" in values, signature_excluded_match, ",".join(sorted(values.keys()))
-        )
-        if not signature_excluded_match:
-            raise AuthenticationError("Invalid Telegram signature", "invalid_init_data_signature")
+        raise AuthenticationError("Invalid Telegram signature", "invalid_init_data_signature")
     current = int(time.time() if now is None else now)
     age = current - auth_date
     if age < -30:
