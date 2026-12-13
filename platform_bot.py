@@ -266,10 +266,18 @@ async def clinic_bot_lifecycle_action(update: Update, context: ContextTypes.DEFA
             message = f"✅ ربات @{result['username']} فعال شد و Webhook تنظیم شد."
         elif action == "platform_bot_suspend":
             result = suspend_clinic_bot(db, clinic_id, actor_platform_user_id)
-            message = f"⏸ ربات @{result['username']} تعلیق شد. اطلاعات کلینیک حفظ شده است."
+            message = (
+                f"⏸ ربات @{result['username']} تعلیق شد. اطلاعات کلینیک حفظ شده است."
+                if result.get("webhook_removed") else
+                f"⏸ ربات @{result['username']} در Clinicos تعلیق شد؛ تلگرام در دسترس نبود و پاک‌سازی Webhook کامل نشد، اما سرور پیام‌های آن را رد می‌کند."
+            )
         elif action == "platform_bot_revoke":
             result = revoke_clinic_bot(db, clinic_id, update.effective_user.id)
-            message = f"🗑 اتصال ربات @{result['username']} حذف شد؛ سوابق کلینیک باقی مانده‌اند."
+            message = (
+                f"🗑 اتصال ربات @{result['username']} حذف شد؛ سوابق کلینیک باقی مانده‌اند."
+                if result.get("webhook_removed") else
+                f"🗑 اتصال ربات @{result['username']} در Clinicos حذف شد؛ Webhook تلگرام قابل پاک‌سازی نبود، اما توکن محلی پاک و مسیر غیرفعال شد."
+            )
         else:
             await query.edit_message_text("عملیات ناشناخته است.")
             return
