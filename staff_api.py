@@ -14,7 +14,11 @@ from database import SessionLocal
 from models import Staff
 from platform_admin import authorize_clinic_bot_management, PlatformAuthorizationError
 from bot_registry import register_clinic_bot, BotRegistryError
-from webhook_gateway import receive_update as receive_tenant_webhook_update
+from webhook_gateway import (
+    receive_update as receive_tenant_webhook_update,
+    start_receipt_recovery,
+    stop_receipt_recovery,
+)
 from faq_engine import list_faq_items, approve_faq, reject_faq
 from followup_engine import list_followups, cancel_followup
 from secretary_copilot import get_secretary_briefing
@@ -248,6 +252,9 @@ async def connect_bot_page(_request):
 
 def create_app():
     app = web.Application(middlewares=[security_and_auth_middleware], client_max_size=1024 * 1024)
+    # The webhook route is mounted here, so its recovery lifecycle must run here too.
+    app.on_startup.append(start_receipt_recovery)
+    app.on_cleanup.append(stop_receipt_recovery)
     app.router.add_get("/health", health)
     app.router.add_get("/", dashboard_page)
     app.router.add_get("/connect-bot", connect_bot_page)

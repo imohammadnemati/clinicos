@@ -172,3 +172,17 @@ async def test_staff_api_exposes_telegram_webhook_route_without_mini_app_auth(da
         assert response.status == 404
     finally:
         await client.close()
+
+
+@pytest.mark.asyncio
+async def test_staff_api_runs_and_cleans_up_receipt_recovery(database):
+    app = staff_api.create_app()
+    client = TestClient(TestServer(app))
+    await client.start_server()
+    try:
+        task = app[webhook_gateway.RECEIPT_RECOVERY_TASK]
+        assert task is not None
+        assert not task.done()
+    finally:
+        await client.close()
+    assert task.done()
