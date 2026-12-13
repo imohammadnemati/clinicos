@@ -153,3 +153,15 @@ normal deployment process before enabling it. This first UI slice is not a produ
 security certification; use HTTPS, restrict Railway access, and validate the deployed
 service before onboarding real clinics.
 
+## Tenant Telegram Webhook Gateway (staging implementation)
+
+The tenant webhook ingress is implemented in `webhook_gateway.py` as a separate aiohttp process:
+
+- Each registered clinic bot receives an opaque, random webhook route identifier; the route contains no Telegram bot token or clinic ID.
+- Only a bot whose registry status is `active` can deliver updates. Newly registered bots remain `pending`.
+- Every request must include Telegram's `X-Telegram-Bot-Api-Secret-Token` header. The secret is decrypted only inside the gateway and compared in constant time; neither secrets nor update bodies are logged.
+- Valid updates are durably stored with the clinic ID resolved from the server-side bot registry. A unique constraint on (clinic_bot_id, update_id) makes Telegram retries idempotent.
+- The gateway acknowledges only after the receipt transaction commits. Duplicate updates receive a successful duplicate acknowledgement.
+- The gateway currently provides authenticated durable ingress only. A dedicated consumer/worker must process pending receipts with a trusted clinic context before any tenant bot is activated.
+
+Run locally with `python webhook_gateway.py`; the service exposes `GET /health` and `POST /telegram/{opaque_route_id}`. Do not point a real bot's webhook at this service until the update consumer and end-to-end clinic-isolation checks are deployed.
