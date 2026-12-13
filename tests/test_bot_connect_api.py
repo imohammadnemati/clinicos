@@ -153,3 +153,20 @@ async def test_connect_bot_page_is_uncached_and_allows_only_telegram_web_origins
         assert "https://*.telegram.org" in policy
     finally:
         await client.close()
+
+
+@pytest.mark.asyncio
+async def test_staff_api_exposes_telegram_webhook_route_without_mini_app_auth(database):
+    client = TestClient(TestServer(staff_api.create_app()))
+    await client.start_server()
+    try:
+        response = await client.post(
+            "/telegram/" + "A" * 32,
+            json={"update_id": 9001},
+            headers={"X-Telegram-Bot-Api-Secret-Token": "not-a-valid-secret"},
+        )
+        # The request reaches the gateway's route lookup (404 for an unknown route),
+        # rather than being intercepted by Telegram Mini App authorization (401).
+        assert response.status == 404
+    finally:
+        await client.close()
