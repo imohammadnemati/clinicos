@@ -10,6 +10,7 @@ Google Gemini is the sole runtime AI provider; no alternate provider or fallback
 """
 
 import logging
+import hashlib
 import time
 import asyncio
 import requests
@@ -53,6 +54,8 @@ from handlers.facial_analysis import (
 )
 
 logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger(__name__)
+logger.warning("central_bot_token_fingerprint service=bot sha256=%s configured=%s", hashlib.sha256(BOT_TOKEN.encode()).hexdigest()[:12] if BOT_TOKEN else "missing", bool(BOT_TOKEN))
 # HTTPX logs request URLs containing the Telegram bot token. Never emit them.
 logging.getLogger("httpx").setLevel(logging.WARNING)
 logging.getLogger("httpcore").setLevel(logging.WARNING)
