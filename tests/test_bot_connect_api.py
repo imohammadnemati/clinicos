@@ -11,6 +11,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 import staff_api
+import webhook_gateway
 from models import Base, Clinic, PlatformUser, ClinicMembership
 
 
@@ -156,7 +157,8 @@ async def test_connect_bot_page_is_uncached_and_allows_only_telegram_web_origins
 
 
 @pytest.mark.asyncio
-async def test_staff_api_exposes_telegram_webhook_route_without_mini_app_auth(database):
+async def test_staff_api_exposes_telegram_webhook_route_without_mini_app_auth(database, monkeypatch):
+    monkeypatch.setattr(webhook_gateway, "SessionLocal", lambda: database)
     client = TestClient(TestServer(staff_api.create_app()))
     await client.start_server()
     try:
