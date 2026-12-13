@@ -168,7 +168,7 @@ def get_bot_runtime_credentials(db, clinic_bot_id: int) -> dict:
     """Internal runtime-only credential access; callers must never log this result."""
     record = db.query(ClinicBot).filter(
         ClinicBot.id == clinic_bot_id,
-        ClinicBot.status.in_(("pending", "active")),
+        ClinicBot.status.in_(("pending", "active", "suspended")),
     ).first()
     if not record:
         raise BotRegistryError("Active clinic bot credential was not found.")
