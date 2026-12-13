@@ -3,7 +3,12 @@ import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
-from models import (\n    Base, Clinic, PlatformAuditLog, PlatformUser, ClinicMembership, Patient,\n    Staff, PatientAlias, PatientProfile, PatientMemory, Session, ConversationState,\n    RawMessage, Event, Lead, PipelineHistory, Appointment, ClinicBot,\n    TelegramUpdateReceipt, FacialAnalysis, FacialLandmarks,\n)
+from models import (
+    Base, Clinic, PlatformAuditLog, PlatformUser, ClinicMembership, Patient,
+    Staff, PatientAlias, PatientProfile, PatientMemory, Session, ConversationState,
+    RawMessage, Event, Lead, PipelineHistory, Appointment, ClinicBot,
+    TelegramUpdateReceipt, FacialAnalysis, FacialLandmarks,
+)
 from platform_admin import (
     PlatformAuthorizationError,
     PlatformAdminValidationError,
@@ -11,6 +16,7 @@ from platform_admin import (
     get_clinic_overview,
     list_clinics,
     update_clinic_lifecycle,
+    purge_clinic_data,
 )
 
 
