@@ -84,3 +84,44 @@ def test_register_clinic_bot_encrypts_token_and_returns_no_secret(db_session, mo
     assert "token" not in result
     assert "super-secret-token" not in stored.token_ciphertext
     assert db_session.query(PlatformUser).count() == 0
+
+
+def test_clinic_bot_can_activate_suspend_reactivate_and_revoke_without_deleting_clinic(db_session, monkeypatch):
+    _configure_key(monkeypatch)
+    monkeypatch.setattr(bot_registry, "verify_telegram_bot_token", lambda token: {
+        "telegram_bot_id": 123456789, "username": "ClinicTestBot", "display_name": "Clinic Test"
+    })
+    bot_registry.register_clinic_bot(db_session, 1, "123456789:super-secret-token")
+    calls = []
+    monkeypatch.setattr(
+        bot_registry, "_telegram_webhook_request",
+        lambda token, method, payload: calls.append((method, payload)) or {"ok": True},
+    )
+
+    activated = bot_registry.activate_clinic_bot(
+        db_session, 1, 9001, "https://clinicos-staff-api.example"
+    )
+    stored = db_session.query(ClinicBot).one()
+    assert activated["status"] == "active"
+    assert stored.status == "active"
+    assert calls[-1][0] == "setWebhook"
+    assert calls[-1][1]["url"].startswith("https://clinicos-staff-api.example/telegram/")
+    assert calls[-1][1]["secret_token"]
+
+    suspended = bot_registry.suspend_clinic_bot(db_session, 1, 9001)
+    assert suspended["status"] == "suspended"
+    assert stored.status == "suspended"
+    assert calls[-1] == ("deleteWebhook", {"drop_pending_updates": True})
+
+    reactivated = bot_registry.activate_clinic_bot(
+        db_session, 1, 9001, "https://clinicos-staff-api.example"
+    )
+    assert reactivated["status"] == "active"
+
+    revoked = bot_registry.revoke_clinic_bot(db_session, 1, 9001)
+    assert revoked["status"] == "revoked"
+    assert stored.status == "revoked"
+    assert stored.token_ciphertext == ""
+    assert stored.webhook_secret_ciphertext is None
+    assert stored.webhook_route_id is None
+    assert db_session.query(Clinic).filter_by(id=1).count() == 1
