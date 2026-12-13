@@ -6,8 +6,10 @@ return patient-identifiable data to cross-tenant platform views.
 import re
 from datetime import datetime
 
+from sqlalchemy import delete, or_, select, update
+
 from models import (
-    Appointment, AppointmentRequest, Clinic, ClinicBot, ClinicMembership,
+    Base, Appointment, AppointmentRequest, Clinic, ClinicBot, ClinicMembership,
     FollowupTask, KnowledgeItem, Lead, Patient, PlatformAuditLog,
     PlatformUser, Staff,
 )
@@ -245,3 +247,110 @@ def update_clinic_lifecycle(db, actor_telegram_id: int, clinic_id: int, action: 
     ))
     db.commit()
     return {"clinic_id": clinic.id, "name": clinic.name, "status": clinic.status}
+
+
+def purge_clinic_data(db, actor_telegram_id: int, clinic_id: int, confirmation_name: str) -> dict:
+    """Irreversibly remove a soft-deleted clinic and every clinic-owned dependent row.
+
+    PlatformUser identities are global and are deliberately retained; only this
+    clinic's memberships are removed. A minimal, non-clinic-linked purge audit
+    event is kept without clinic name, bot identity, patient data, or message data.
+    """
+    actor = _require_platform_owner(db, actor_telegram_id)
+    clinic = db.query(Clinic).filter(Clinic.id == clinic_id).with_for_update().first()
+    if not clinic:
+        raise PlatformAdminValidationError("Clinic was not found.")
+    if clinic.status != "deleted":
+        raise PlatformAdminValidationError("Soft-delete the clinic before permanent purge.")
+    if not isinstance(confirmation_name, str) or confirmation_name.strip() != clinic.name:
+        raise PlatformAdminValidationError("Clinic name confirmation did not match.")
+
+    # Find all tenant-scoped tables plus every table that depends on them.
+    tables = list(Base.metadata.tables.values())
+    scoped = {table.name for table in tables if table.name == "clinics" or "clinic_id" in table.c}
+    scoped.discard("platform_users")  # Platform identities may be shared by multiple clinics.
+    changed = True
+    while changed:
+        changed = False
+        for table in tables:
+            if table.name in scoped or table.name == "platform_users":
+                continue
+            if any(
+                fk.column.table.name in scoped
+                for column in table.columns
+                for fk in column.foreign_keys
+            ):
+                scoped.add(table.name)
+                changed = True
+
+    def scope_predicate(table, trail=None):
+        trail = set() if trail is None else set(trail)
+        if table.name in trail:
+            return None
+        trail.add(table.name)
+        if table.name == "clinics":
+            return table.c.id == clinic_id
+        if "clinic_id" in table.c:
+            return table.c.clinic_id == clinic_id
+        predicates = []
+        for column in table.columns:
+            for fk in column.foreign_keys:
+                parent = fk.column.table
+                if parent.name not in scoped or parent.name == table.name:
+                    continue
+                parent_pk = next(iter(parent.primary_key.columns))
+                parent_scope = scope_predicate(parent, trail)
+                if parent_scope is not None:
+                    predicates.append(column.in_(select(parent_pk).where(parent_scope)))
+        return or_(*predicates) if predicates else None
+
+    removed = {}
+    try:
+        # Break the two self-references in tenant-owned rows before deleting them.
+        for table_name, self_fk in (("patients", "master_patient_id"), ("staff", "invited_by")):
+            table = Base.metadata.tables.get(table_name)
+            if table is not None and "clinic_id" in table.c and self_fk in table.c:
+                db.execute(
+                    update(table).where(table.c.clinic_id == clinic_id).values({self_fk: None})
+                )
+
+        # SQLAlchemy's dependency order is parent-first; reverse it so children go first.
+        for table in reversed(Base.metadata.sorted_tables):
+            if table.name not in scoped:
+                continue
+            if table.name == "clinics":
+                predicate = table.c.id == clinic_id
+            elif "clinic_id" in table.c:
+                predicate = table.c.clinic_id == clinic_id
+            else:
+                predicates = []
+                for column in table.columns:
+                    for fk in column.foreign_keys:
+                        parent = fk.column.table
+                        if parent.name not in scoped or parent.name == table.name:
+                            continue
+                        parent_pk = next(iter(parent.primary_key.columns))
+                        parent_scope = scope_predicate(parent)
+                        if parent_scope is not None:
+                            predicates.append(column.in_(select(parent_pk).where(parent_scope)))
+                predicate = or_(*predicates) if predicates else None
+            if predicate is not None:
+                result = db.execute(delete(table).where(predicate))
+                if result.rowcount:
+                    removed[table.name] = int(result.rowcount)
+
+        db.add(PlatformAuditLog(
+            actor_platform_user_id=actor.id,
+            clinic_id=None,
+            action="platform.clinic.purged",
+            target_type="clinic_purge",
+            target_id=str(clinic_id),
+            metadata_json={"removed_record_counts": removed},
+            created_at=datetime.utcnow(),
+        ))
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+
+    return {"clinic_id": clinic_id, "removed_record_counts": removed}
