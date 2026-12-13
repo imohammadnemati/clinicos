@@ -90,6 +90,17 @@ async def process_receipt(receipt_id):
     finally:
         db.close()
 
+    receipt_bot_id = None
+    status_db = SessionLocal()
+    try:
+        row = status_db.query(TelegramUpdateReceipt.clinic_bot_id).filter(TelegramUpdateReceipt.id == receipt_id).first()
+        receipt_bot_id = row[0] if row else None
+    finally:
+        status_db.close()
+    if receipt_bot_id is None:
+        _mark_receipt(receipt_id, "ignored", error_code="clinic_bot_missing")
+        return "ignored"
+
     bot = Bot(token=credentials["token"])
     try:
         await bot.initialize()
@@ -106,6 +117,19 @@ async def process_receipt(receipt_id):
             or (message.text.startswith("/") and not message.text.startswith("/start"))
         ):
             _mark_receipt(receipt_id, "ignored")
+            return "ignored"
+
+        # Re-check the registry immediately before handing content to the patient agent.
+        check_db = SessionLocal()
+        try:
+            still_active = check_db.query(ClinicBot.id).filter(
+                ClinicBot.id == receipt_bot_id,
+                ClinicBot.status == "active",
+            ).first() is not None
+        finally:
+            check_db.close()
+        if not still_active:
+            _mark_receipt(receipt_id, "ignored", error_code="clinic_bot_not_active")
             return "ignored"
 
         await process_patient_message(
