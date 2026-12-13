@@ -66,6 +66,7 @@ def list_clinics(db, actor_telegram_id: int) -> list[dict]:
             "clinic_id": clinic.id,
             "name": clinic.name,
             "subdomain": clinic.subdomain,
+            "status": clinic.status,
             "bot_status": bot.status if bot else "not_connected",
             "bot_username": bot.username if bot else None,
             **_clinic_counts(db, clinic.id),
@@ -100,6 +101,8 @@ def get_clinic_overview(db, actor_telegram_id: int, clinic_id: int) -> dict:
         "clinic_id": clinic.id,
         "name": clinic.name,
         "subdomain": clinic.subdomain,
+        "status": clinic.status,
+        "deleted_at": clinic.deleted_at.isoformat() if clinic.deleted_at else None,
         "owner_membership_count": owner_memberships,
         "bot": {
             "status": bot.status,
@@ -133,7 +136,7 @@ def create_clinic(
 
     now = datetime.utcnow()
     try:
-        clinic = Clinic(name=name, subdomain=subdomain, created_at=now)
+        clinic = Clinic(name=name, subdomain=subdomain, status="pending", created_at=now)
         db.add(clinic)
         db.flush()
         owner = db.query(PlatformUser).filter(
@@ -202,3 +205,43 @@ def authorize_clinic_bot_management(db, telegram_id: int, clinic_id: int) -> Pla
     if not membership:
         raise PlatformAuthorizationError("Clinic bot management access is required.")
     return user
+
+
+def update_clinic_lifecycle(db, actor_telegram_id: int, clinic_id: int, action: str) -> dict:
+    """Platform Owner-only clinic lifecycle control; deletion is a reversible-data soft archive."""
+    actor = _require_platform_owner(db, actor_telegram_id)
+    clinic = db.query(Clinic).filter(Clinic.id == clinic_id).with_for_update().first()
+    if not clinic:
+        raise PlatformAdminValidationError("Clinic was not found.")
+    now = datetime.utcnow()
+    transitions = {
+        "activate": {"pending", "suspended"},
+        "suspend": {"pending", "active"},
+        "delete": {"pending", "active", "suspended"},
+    }
+    if action not in transitions:
+        raise PlatformAdminValidationError("Unsupported clinic lifecycle action.")
+    if clinic.status not in transitions[action]:
+        raise PlatformAdminValidationError("This clinic cannot perform the requested status transition.")
+    if action == "activate":
+        clinic.status = "active"
+        clinic.deleted_at = None
+        audit_action = "platform.clinic.activated"
+    elif action == "suspend":
+        clinic.status = "suspended"
+        audit_action = "platform.clinic.suspended"
+    else:
+        clinic.status = "deleted"
+        clinic.deleted_at = now
+        audit_action = "platform.clinic.soft_deleted"
+    db.add(PlatformAuditLog(
+        actor_platform_user_id=actor.id,
+        clinic_id=clinic.id,
+        action=audit_action,
+        target_type="clinic",
+        target_id=str(clinic.id),
+        metadata_json={"status": clinic.status, "data_retained": True},
+        created_at=now,
+    ))
+    db.commit()
+    return {"clinic_id": clinic.id, "name": clinic.name, "status": clinic.status}
