@@ -6,7 +6,8 @@ from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup, WebAppI
 from telegram.ext import CommandHandler, CallbackQueryHandler, ConversationHandler, MessageHandler, filters, ContextTypes
 
 from database import SessionLocal
-from config import WEBAPP_URL
+from config import WEBAPP_URL, WEBHOOK_BASE_URL
+from bot_registry import activate_clinic_bot, suspend_clinic_bot, revoke_clinic_bot, BotRegistryError
 from platform_admin import PlatformAuthorizationError, PlatformAdminValidationError, list_clinics, get_clinic_overview, create_clinic, authorize_clinic_bot_management
 
 logger = logging.getLogger(__name__)
@@ -83,6 +84,12 @@ async def clinic_selected(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "این نما فقط آمار تجمیعی را نمایش می‌دهد؛ دسترسی به پرونده‌های پزشکی نیازمند مجوز جداگانه و ثبت در گزارش ممیزی است.",
     ]
     buttons = []
+    if bot["status"] in {"pending", "suspended"}:
+        buttons.append([InlineKeyboardButton("▶️ فعال‌سازی ربات", callback_data=f"platform_bot_activate:{clinic_id}")])
+    if bot["status"] in {"active", "pending"}:
+        buttons.append([InlineKeyboardButton("⏸ تعلیق ربات", callback_data=f"platform_bot_suspend:{clinic_id}")])
+    if bot["status"] in {"active", "pending", "suspended"}:
+        buttons.append([InlineKeyboardButton("🗑 حذف اتصال ربات", callback_data=f"platform_bot_revoke:{clinic_id}")])
     if WEBAPP_URL:
         connect_url = WEBAPP_URL.rstrip("/") + f"/connect-bot?clinic_id={clinic_id}"
         buttons.append([InlineKeyboardButton("🔗 اتصال ربات اختصاصی", web_app=WebAppInfo(url=connect_url))])
@@ -225,5 +232,50 @@ def register_platform_handlers(app):
             CommandHandler("cancel", cancel_add_clinic),
         ],
     ))
+    app.add_handler(CallbackQueryHandler(clinic_bot_lifecycle_action, pattern=r"^platform_bot_(?:activate|suspend|revoke):"))
     app.add_handler(CallbackQueryHandler(clinic_selected, pattern=r"^platform_clinic:"))
     app.add_handler(CallbackQueryHandler(clinics_back, pattern=r"^platform_clinics_back$"))
+
+
+async def clinic_bot_lifecycle_action(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Platform Owner controls activation, suspension, and disconnection of a clinic bot."""
+    query = update.callback_query
+    await query.answer()
+    try:
+        action, raw_clinic_id = query.data.split(":", 1)
+        clinic_id = int(raw_clinic_id)
+        if clinic_id <= 0:
+            raise ValueError
+    except (ValueError, AttributeError):
+        await query.edit_message_text("درخواست مدیریت ربات معتبر نیست.")
+        return
+
+    db = SessionLocal()
+    try:
+        if action == "platform_bot_activate":
+            result = activate_clinic_bot(db, clinic_id, update.effective_user.id, WEBHOOK_BASE_URL)
+            message = f"✅ ربات @{result['username']} فعال شد و Webhook تنظیم شد."
+        elif action == "platform_bot_suspend":
+            result = suspend_clinic_bot(db, clinic_id, update.effective_user.id)
+            message = f"⏸ ربات @{result['username']} تعلیق شد. اطلاعات کلینیک حفظ شده است."
+        elif action == "platform_bot_revoke":
+            result = revoke_clinic_bot(db, clinic_id, update.effective_user.id)
+            message = f"🗑 اتصال ربات @{result['username']} حذف شد؛ سوابق کلینیک باقی مانده‌اند."
+        else:
+            await query.edit_message_text("عملیات ناشناخته است.")
+            return
+    except PlatformAuthorizationError:
+        await query.edit_message_text("⛔ فقط مدیر مرکزی مجاز به این عملیات است.")
+        return
+    except BotRegistryError as exc:
+        await query.edit_message_text(f"❌ عملیات انجام نشد: {exc}")
+        return
+    except Exception:
+        logger.exception("Platform clinic bot lifecycle action failed clinic_id=%s", clinic_id)
+        await query.edit_message_text("❌ عملیات انجام نشد. وضعیت قبلی حفظ شده است.")
+        return
+    finally:
+        db.close()
+
+    await query.edit_message_text(message)
+    await show_platform_clinics(update, update.effective_user.id)
