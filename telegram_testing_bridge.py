@@ -2,6 +2,11 @@
 import hmac
 import os
 
+# The bridge must use a dedicated Staging bot token, never the production bot token.
+_bridge_bot_token = os.getenv("TELEGRAM_BRIDGE_BOT_TOKEN", "").strip()
+if _bridge_bot_token:
+    os.environ["BOT_TOKEN"] = _bridge_bot_token
+
 import uvicorn
 from mcp.server.fastmcp import FastMCP
 from starlette.responses import JSONResponse
@@ -32,8 +37,11 @@ def _startup_checks():
 
     if os.getenv("CLINICOS_ENVIRONMENT", "").lower() != "staging":
         raise RuntimeError("The Telegram testing bridge can run only when CLINICOS_ENVIRONMENT=staging")
-    if not BOT_TOKEN:
-        raise RuntimeError("BOT_TOKEN is required")
+    if not os.getenv("TELEGRAM_BRIDGE_BOT_TOKEN", "").strip() or not BOT_TOKEN:
+        raise RuntimeError("TELEGRAM_BRIDGE_BOT_TOKEN must reference the dedicated Staging bot token")
+    database_url = os.getenv("DATABASE_URL", "").strip()
+    if not database_url or database_url.lower().startswith("sqlite:"):
+        raise RuntimeError("DATABASE_URL must explicitly reference the Staging PostgreSQL database")
     if OWNER_TELEGRAM_ID <= 0:
         raise RuntimeError("OWNER_TELEGRAM_ID must be configured")
     if not parse_allowed_user_ids():
