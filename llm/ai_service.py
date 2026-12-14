@@ -19,7 +19,7 @@ class GeminiAIService:
         self._provider = provider if provider is not None else (
             GeminiProvider(api_key=api_key) if api_key else None
         )
-        self.request_timeout_seconds = max(1.0, float(request_timeout_seconds))
+        self.request_timeout_seconds = max(0.01, float(request_timeout_seconds))
 
     async def generate(self, prompt: str, task: str = "conversation", **kwargs) -> str:
         if self._provider is None:
