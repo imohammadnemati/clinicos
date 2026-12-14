@@ -8,16 +8,81 @@ import logging
 from datetime import datetime, timedelta
 
 from sqlalchemy import or_
-from telegram import Bot, Update
+from telegram import Bot, Update, ReplyKeyboardMarkup
 
 from bot_registry import get_bot_runtime_credentials
 from database import SessionLocal
-from models import Clinic, ClinicBot, TelegramUpdateReceipt
+from models import Clinic, ClinicBot, TelegramUpdateReceipt, PlatformUser, Staff
 from patient_agent import process_patient_message
+from utils.role_utils import get_user_role, get_user_clinic_id, get_user_language
+from i18n import get_text
 
 logger = logging.getLogger(__name__)
 LEASE_TIMEOUT = timedelta(minutes=5)
 MAX_BATCH_SIZE = 20
+
+
+def _staff_menu_labels(role, lang):
+    if role == "owner":
+        keys = ("btn_dashboard", "btn_staff", "btn_clinic", "btn_settings", "btn_revenue", "btn_reports")
+    elif role == "doctor":
+        keys = ("btn_today", "btn_patients", "btn_escalations", "btn_performance")
+    elif role == "secretary":
+        keys = ("btn_appointments", "btn_patients", "btn_leads", "btn_notifications", "btn_statistics", "btn_handoff")
+    else:
+        return []
+    return [get_text(key, lang) for key in keys]
+
+
+def _staff_menu_markup(role, lang):
+    labels = _staff_menu_labels(role, lang)
+    width = 2
+    rows = [labels[index:index + width] for index in range(0, len(labels), width)]
+    return ReplyKeyboardMarkup(rows, resize_keyboard=True)
+
+
+async def _dispatch_staff_message(update, clinic_id, role):
+    """Route clinic staff through the same role-aware menu as the central bot."""
+    from bot import main_menu_handler, format_dashboard
+
+    user_id = update.effective_user.id
+    lang = get_user_language(user_id) or "fa"
+    message = update.effective_message
+    text = (message.text or "").strip()
+
+    if text in {"/start", "/menu"}:
+        db = SessionLocal()
+        try:
+            dashboard = format_dashboard(role, clinic_id, db, user_id, lang)
+        finally:
+            db.close()
+        await message.reply_text(
+            dashboard + "\\n\\nاز گزینه‌های مدیریتی زیر استفاده کن:",
+            reply_markup=_staff_menu_markup(role, lang),
+        )
+        return
+
+    if role == "owner" and text == get_text("btn_staff", lang):
+        db = SessionLocal()
+        try:
+            rows = db.query(Staff).filter(Staff.clinic_id == clinic_id).order_by(Staff.id.asc()).all()
+            lines = ["👥 کارکنان کلینیک", ""]
+            if rows:
+                lines.extend(f"• {item.name or 'بدون نام'} — {item.role}" for item in rows)
+            else:
+                lines.append("هنوز کارمندی ثبت نشده است.")
+        finally:
+            db.close()
+        await message.reply_text("\\n".join(lines), reply_markup=_staff_menu_markup(role, lang))
+        return
+
+    if text not in _staff_menu_labels(role, lang):
+        await message.reply_text("لطفاً از گزینه‌های منوی دسترسی خودت استفاده کن.", reply_markup=_staff_menu_markup(role, lang))
+        return
+
+    # Reuse the established clinic-scoped menu handlers for dashboard, clinic,
+    # settings, revenue, reports, doctor and secretary workflows.
+    await main_menu_handler(update, None)
 
 
 def _mark_receipt(receipt_id, status, error_code=None):
@@ -117,12 +182,11 @@ async def process_receipt(receipt_id):
             or message.chat is None
             or message.chat.type != "private"
             or not message.text
-            or (message.text.startswith("/") and not message.text.startswith("/start"))
         ):
             _mark_receipt(receipt_id, "ignored")
             return "ignored"
 
-        # Re-check the registry immediately before handing content to the patient agent.
+        # Re-check the registry immediately before handling any tenant message.
         check_db = SessionLocal()
         try:
             still_active = check_db.query(ClinicBot.id).join(
@@ -137,6 +201,40 @@ async def process_receipt(receipt_id):
         if not still_active:
             _mark_receipt(receipt_id, "ignored", error_code="clinic_bot_not_active")
             return "ignored"
+
+        # Explicit platform identities must resolve to this exact clinic before
+        # any staff feature is exposed. Never downgrade an ambiguous staff identity
+        # into a patient conversation.
+        identity_db = SessionLocal()
+        try:
+            platform_identity = identity_db.query(PlatformUser).filter(
+                PlatformUser.telegram_id == user.id,
+                PlatformUser.status == "active",
+            ).first()
+        finally:
+            identity_db.close()
+
+        role = get_user_role(user.id)
+        if role in {"owner", "doctor", "secretary"}:
+            if get_user_clinic_id(user.id) != clinic_id:
+                await message.reply_text("⛔ دسترسی این حساب به این کلینیک تأیید نشد.")
+                _mark_receipt(receipt_id, "ignored", error_code="staff_clinic_context_mismatch")
+                return "ignored"
+            await _dispatch_staff_message(update, clinic_id, role)
+            _mark_receipt(receipt_id, "processed")
+            return "processed"
+
+        if platform_identity is not None and platform_identity.role != "platform_owner":
+            await message.reply_text("⛔ عضویت فعال و یکتای این حساب در کلینیک تأیید نشد.")
+            _mark_receipt(receipt_id, "ignored", error_code="ambiguous_staff_identity")
+            return "ignored"
+
+        if message.text.strip() in {"/start", "/menu"}:
+            await message.reply_text(
+                "سلام! به دستیار هوشمند کلینیک خوش آمدی. برای شروع، سوالت را همین‌جا بنویس."
+            )
+            _mark_receipt(receipt_id, "processed")
+            return "processed"
 
         await process_patient_message(
             update,
