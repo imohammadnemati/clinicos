@@ -113,10 +113,18 @@ async def receive_update(request):
         db.add(receipt)
         try:
             db.commit()
+            logger.info(
+                "tenant_webhook_update_accepted clinic_id=%s receipt_id=%s update_id=%s",
+                bot.clinic_id, receipt.id, update_id,
+            )
             schedule_receipt_processing(receipt.id)
             return web.json_response({"ok": True, "accepted": True}, status=200)
         except IntegrityError:
             db.rollback()
+            logger.info(
+                "tenant_webhook_update_duplicate clinic_id=%s update_id=%s",
+                bot.clinic_id, update_id,
+            )
             return web.json_response({"ok": True, "duplicate": True}, status=200)
     finally:
         db.close()
