@@ -57,7 +57,7 @@ async def _dispatch_staff_message(update, clinic_id, role):
         finally:
             db.close()
         await message.reply_text(
-            dashboard + "\\n\\nاز گزینه‌های مدیریتی زیر استفاده کن:",
+            dashboard + "\n\nاز گزینه‌های مدیریتی زیر استفاده کن:",
             reply_markup=_staff_menu_markup(role, lang),
         )
         return
@@ -73,7 +73,7 @@ async def _dispatch_staff_message(update, clinic_id, role):
                 lines.append("هنوز کارمندی ثبت نشده است.")
         finally:
             db.close()
-        await message.reply_text("\\n".join(lines), reply_markup=_staff_menu_markup(role, lang))
+        await message.reply_text("\n".join(lines), reply_markup=_staff_menu_markup(role, lang))
         return
 
     if text not in _staff_menu_labels(role, lang):
