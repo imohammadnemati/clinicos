@@ -272,10 +272,9 @@ async def language_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             context.user_data["platform_language"] = lang_code
             welcome = get_text("lang_selected", lang_code)
             await query.edit_message_text(welcome)
-            keyboard = ReplyKeyboardMarkup(
-                [[PLATFORM_CLINICS_BUTTON], [get_text("btn_change_language", lang_code)]],
-                resize_keyboard=True,
-            )
+            # Preserve the complete owner dashboard; platform administration is
+            # an additional entry, not a replacement for the existing menu.
+            keyboard = get_main_keyboard("owner", lang_code, platform_owner=True)
             await update.effective_message.reply_text(
                 "🏥 به پنل مدیریت مرکزی Clinicos خوش آمدید.",
                 reply_markup=keyboard,
@@ -453,12 +452,15 @@ async def main_menu_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 await platform_clinics_command(update, context)
             elif text == btn_change:
                 await change_language(update, context)
+            elif text == get_text("btn_facial_analysis", lang):
+                await facial_start(update, context)
             else:
-                keyboard = ReplyKeyboardMarkup(
-                    [[PLATFORM_CLINICS_BUTTON], [btn_change]], resize_keyboard=True
-                )
+                # Keep the full owner menu visible. Tenant-scoped operations
+                # must be entered from a selected clinic, never guessed globally.
+                keyboard = get_main_keyboard("owner", lang, platform_owner=True)
                 await update.message.reply_text(
-                    "🏥 پنل مدیریت مرکزی Clinicos\nبرای مدیریت کلینیک‌ها از گزینه زیر استفاده کن.",
+                    "🏥 پنل مدیریت مرکزی Clinicos\n"
+                    "برای عملیات اختصاصی هر کلینیک، ابتدا آن را از «مدیریت کلینیک‌ها» انتخاب کن.",
                     reply_markup=keyboard,
                 )
             return
