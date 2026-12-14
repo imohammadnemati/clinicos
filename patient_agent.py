@@ -423,7 +423,7 @@ async def process_patient_message(
         if is_simple_greeting:
             # Greetings are deterministic and should not block the Telegram
             # update queue with two unnecessary Gemini requests.
-            facts_json = "{}"
+            facts_json = json.dumps({"extracted_question": raw_text})
         else:
             try:
                 facts_json = await asyncio.wait_for(
