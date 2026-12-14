@@ -7,7 +7,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 import tenant_update_worker as worker
-from models import Base, Clinic, ClinicBot, TelegramUpdateReceipt
+from models import Base, Clinic, ClinicBot, TelegramUpdateReceipt, PlatformUser, ClinicMembership
 
 
 @pytest.fixture
@@ -29,6 +29,9 @@ def worker_db(monkeypatch):
     ))
     session.commit()
     monkeypatch.setattr(worker, "SessionLocal", lambda: session)
+    monkeypatch.setattr(worker, "get_user_role", lambda user_id: "patient")
+    monkeypatch.setattr(worker, "get_user_clinic_id", lambda user_id: None)
+    monkeypatch.setattr(worker, "get_user_language", lambda user_id: "fa")
     monkeypatch.setattr(worker, "get_bot_runtime_credentials", lambda db, bot_id: {
         "token": "test-token", "webhook_secret": "not-used", "clinic_id": 1,
     })
@@ -113,8 +116,11 @@ async def test_worker_reclaims_expired_processing_lease(worker_db, monkeypatch):
             pass
 
     user = SimpleNamespace(id=777, is_bot=False)
-    message = SimpleNamespace(text="/start", chat=SimpleNamespace(type="private"))
-    update = SimpleNamespace(message=message, effective_user=user)
+    async def fake_reply_text(*args, **kwargs):
+        return None
+
+    message = SimpleNamespace(text="/start", chat=SimpleNamespace(type="private"), reply_text=fake_reply_text)
+    update = SimpleNamespace(message=message, effective_user=user, effective_message=message)
     monkeypatch.setattr(worker, "Bot", FakeBot)
     monkeypatch.setattr(worker.Update, "de_json", staticmethod(lambda payload, bot: update))
 
@@ -126,3 +132,53 @@ async def test_worker_reclaims_expired_processing_lease(worker_db, monkeypatch):
     refreshed = worker_db.query(TelegramUpdateReceipt).filter_by(id=101).one()
     assert refreshed.status == "processed"
     assert refreshed.attempts == 1
+
+
+
+@pytest.mark.asyncio
+async def test_active_clinic_owner_is_routed_to_staff_menu_not_patient_agent(worker_db, monkeypatch):
+    owner = PlatformUser(telegram_id=777, role="clinic_user", status="active")
+    worker_db.add(owner)
+    worker_db.flush()
+    worker_db.add(ClinicMembership(
+        platform_user_id=owner.id, clinic_id=1, role="owner", status="active"
+    ))
+    worker_db.commit()
+
+    calls = []
+
+    class FakeBot:
+        def __init__(self, token):
+            pass
+        async def initialize(self):
+            pass
+        async def shutdown(self):
+            pass
+
+    user = SimpleNamespace(id=777, is_bot=False, username="owner", full_name="Owner")
+    message = SimpleNamespace(text="/start", chat=SimpleNamespace(type="private"))
+    update = SimpleNamespace(message=message, effective_user=user, effective_message=message)
+
+    monkeypatch.setattr(worker, "Bot", FakeBot)
+    monkeypatch.setattr(worker.Update, "de_json", staticmethod(lambda payload, bot: update))
+    monkeypatch.setattr(worker, "get_user_role", lambda user_id: "owner")
+    monkeypatch.setattr(worker, "get_user_clinic_id", lambda user_id: 1)
+    monkeypatch.setattr(worker, "get_user_language", lambda user_id: "fa")
+
+    async def dispatch(update_arg, clinic_id, role):
+        calls.append((clinic_id, role))
+
+    async def should_not_process(*args, **kwargs):
+        raise AssertionError("Clinic owner messages must never enter patient processing")
+
+    monkeypatch.setattr(worker, "_dispatch_staff_message", dispatch)
+    monkeypatch.setattr(worker, "process_patient_message", should_not_process)
+
+    assert await worker.process_receipt(101) == "processed"
+    assert calls == [(1, "owner")]
+
+
+def test_owner_menu_contains_clinic_management_options():
+    labels = worker._staff_menu_labels("owner", "fa")
+    assert len(labels) == 6
+    assert all(labels)
