@@ -8,7 +8,7 @@ Provide a narrowly scoped MCP interface for ChatGPT to exercise the existing Cli
 
 ## Architecture
 
-- A dedicated Railway staging service runs `telegram_testing_bridge.py` as a Streamable-HTTP MCP server.
+- A dedicated Railway staging service runs `python telegram_testing_bridge.py` as a Streamable-HTTP MCP server. Configure this as that service's Start Command; do not add it as a production Procfile process.
 - The MCP server uses a high-entropy bearer secret and exposes only three tools: bot identity verification, the fixed test-command catalog, and read-only command simulation.
 - `telegram_test_harness.py` creates a python-telegram-bot Application with the same production handler functions but does not start polling or call `getUpdates`.
 - Test commands are represented as synthetic private-chat Updates using only Telegram IDs in `TELEGRAM_BRIDGE_TEST_USER_IDS` (the configured `OWNER_TELEGRAM_ID` is always included).
@@ -30,9 +30,9 @@ The command allowlist is intentionally narrower than the production bot. Mutatio
 
 Configure only on the dedicated Railway Staging bridge service:
 
-- `BOT_TOKEN`: Railway variable reference to the Staging bot service's token; never paste or log the value.
+- `TELEGRAM_BRIDGE_BOT_TOKEN`: Railway variable reference to the dedicated Staging bot service's token. The bridge maps this value to the application's `BOT_TOKEN` before importing Clinicos handlers; never paste or log the value. Production bot tokens are forbidden.
 - `OWNER_TELEGRAM_ID`: same owner identity configured for Staging.
-- `DATABASE_URL`: Railway reference to the Staging PostgreSQL service only.
+- `DATABASE_URL`: Railway reference to the Staging PostgreSQL service only. Startup rejects missing or SQLite URLs.
 - `TELEGRAM_BRIDGE_READ_ONLY=true`: mandatory fail-closed safety switch.
 - `TELEGRAM_BRIDGE_TEST_USER_IDS`: comma-separated allowlisted Telegram IDs; defaults to the owner ID plus any explicitly added IDs.
 - `MCP_BRIDGE_ACCESS_TOKEN`: independent random secret of at least 32 characters, stored only as a Railway secret.
