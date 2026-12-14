@@ -1,4 +1,4 @@
-"""Tenant webhook receipt worker tests."""
+"""Tenant webhook receipt worker tests, including concurrency isolation."""
 import asyncio
 from datetime import datetime, timedelta
 from types import SimpleNamespace
