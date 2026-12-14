@@ -5,6 +5,7 @@ from sqlalchemy.orm import sessionmaker
 
 from models import Base, Clinic, PlatformUser, ClinicMembership
 from platform_admin import authorize_clinic_bot_management, PlatformAuthorizationError
+from bot import _is_active_platform_owner
 
 
 @pytest.fixture
@@ -54,3 +55,16 @@ def test_inactive_or_unknown_identity_is_denied(db):
         authorize_clinic_bot_management(db, 2002, 1)
     with pytest.raises(PlatformAuthorizationError):
         authorize_clinic_bot_management(db, 9999, 1)
+
+
+def test_platform_owner_is_recognized_without_clinic_membership(db):
+    assert _is_active_platform_owner(db, 1001) is True
+    assert _is_active_platform_owner(db, 2002) is False
+    assert _is_active_platform_owner(db, 9999) is False
+
+
+def test_inactive_platform_owner_is_not_recognized(db):
+    owner = db.query(PlatformUser).filter_by(telegram_id=1001).one()
+    owner.status = "disabled"
+    db.commit()
+    assert _is_active_platform_owner(db, 1001) is False
