@@ -141,6 +141,15 @@ def set_user_language(user_id: int, lang: str, db, clinic_id: Optional[int] = No
 
     return False
 
+
+def _is_active_platform_owner(db, user_id: int) -> bool:
+    """Platform owners are platform-scoped identities and must not require a clinic."""
+    return db.query(PlatformUser).filter(
+        PlatformUser.telegram_id == user_id,
+        PlatformUser.role == "platform_owner",
+        PlatformUser.status == "active",
+    ).first() is not None
+
 def get_main_keyboard(role: str, lang: str = "fa", platform_owner: bool = False):
     """Return dynamic keyboard with translated labels, including language change button."""
     if role == 'owner':
@@ -258,6 +267,20 @@ async def language_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user_id = update.effective_user.id
     db = SessionLocal()
     try:
+        # Platform owners are authorized at platform scope, not through a clinic.
+        if _is_active_platform_owner(db, user_id):
+            context.user_data["platform_language"] = lang_code
+            welcome = get_text("lang_selected", lang_code)
+            await query.edit_message_text(welcome)
+            # Preserve the complete owner dashboard; platform administration is
+            # an additional entry, not a replacement for the existing menu.
+            keyboard = get_main_keyboard("owner", lang_code, platform_owner=True)
+            await update.effective_message.reply_text(
+                "🏥 به پنل مدیریت مرکزی Clinicos خوش آمدید.",
+                reply_markup=keyboard,
+            )
+            return ConversationHandler.END
+
         clinic_id = get_user_clinic_id(user_id)
         if clinic_id is None:
             await query.edit_message_text(
@@ -266,11 +289,6 @@ async def language_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             return ConversationHandler.END
         set_user_language(user_id, lang_code, db, clinic_id=clinic_id)
         role = get_user_role(user_id)
-        if clinic_id is None:
-            await query.edit_message_text(
-                "Clinic context could not be verified. Please register through your clinic link first."
-            )
-            return ConversationHandler.END
         welcome = get_text("lang_selected", lang_code)
         await query.edit_message_text(welcome)
         await send_main_menu(update, context, role, clinic_id, db, user_id, lang_code)
@@ -426,6 +444,27 @@ async def main_menu_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await start(update, context)
             return
 
+        platform_owner = _is_active_platform_owner(db, user_id)
+        lang = context.user_data.get("platform_language", lang)
+        btn_change = get_text("btn_change_language", lang)
+        if platform_owner:
+            if text == PLATFORM_CLINICS_BUTTON:
+                await platform_clinics_command(update, context)
+            elif text == btn_change:
+                await change_language(update, context)
+            elif text == get_text("btn_facial_analysis", lang):
+                await facial_start(update, context)
+            else:
+                # Keep the full owner menu visible. Tenant-scoped operations
+                # must be entered from a selected clinic, never guessed globally.
+                keyboard = get_main_keyboard("owner", lang, platform_owner=True)
+                await update.message.reply_text(
+                    "🏥 پنل مدیریت مرکزی Clinicos\n"
+                    "برای عملیات اختصاصی هر کلینیک، ابتدا آن را از «مدیریت کلینیک‌ها» انتخاب کن.",
+                    reply_markup=keyboard,
+                )
+            return
+
         role = get_user_role(user_id)
         clinic_id = get_user_clinic_id(user_id)
         if clinic_id is None:
@@ -434,7 +473,6 @@ async def main_menu_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             )
             return
 
-        btn_change = get_text("btn_change_language", lang)
         if text == btn_change:
             await change_language(update, context)
             return

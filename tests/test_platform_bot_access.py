@@ -5,6 +5,7 @@ from sqlalchemy.orm import sessionmaker
 
 from models import Base, Clinic, PlatformUser, ClinicMembership
 from platform_admin import authorize_clinic_bot_management, PlatformAuthorizationError
+from bot import _is_active_platform_owner, get_main_keyboard, PLATFORM_CLINICS_BUTTON
 
 
 @pytest.fixture
@@ -54,3 +55,26 @@ def test_inactive_or_unknown_identity_is_denied(db):
         authorize_clinic_bot_management(db, 2002, 1)
     with pytest.raises(PlatformAuthorizationError):
         authorize_clinic_bot_management(db, 9999, 1)
+
+
+def test_platform_owner_is_recognized_without_clinic_membership(db):
+    assert _is_active_platform_owner(db, 1001) is True
+    assert _is_active_platform_owner(db, 2002) is False
+    assert _is_active_platform_owner(db, 9999) is False
+
+
+def test_inactive_platform_owner_is_not_recognized(db):
+    owner = db.query(PlatformUser).filter_by(telegram_id=1001).one()
+    owner.status = "disabled"
+    db.commit()
+    assert _is_active_platform_owner(db, 1001) is False
+
+
+def test_platform_owner_menu_preserves_owner_options_and_adds_platform_management():
+    keyboard = get_main_keyboard("owner", "fa", platform_owner=True)
+    labels = {button for row in keyboard.keyboard for button in row}
+    assert PLATFORM_CLINICS_BUTTON in labels
+    assert "📊 داشبورد" in labels or any("داشبورد" in button for button in labels)
+    assert any("کارمندان" in button or "پرسنل" in button for button in labels)
+    assert any("تغییر زبان" in button for button in labels)
+    assert any("تحلیل چهره" in button for button in labels)
