@@ -10,6 +10,7 @@ Automatically saves new Q&A pairs to KnowledgeItem for future use.
 import json
 import re
 import hashlib
+import asyncio
 import logging
 from datetime import datetime
 from typing import Optional
@@ -64,6 +65,28 @@ def ensure_facts_keys(facts: dict) -> dict:
         if key not in facts:
             facts[key] = value
     return facts
+
+_SIMPLE_GREETING_MESSAGES = {
+    "سلام", "سلام وقت بخیر", "سلام وقتتون بخیر", "درود", "درود بر شما",
+    "سلام علیکم", "hi", "hello", "hey", "good morning", "good afternoon",
+}
+
+def _is_simple_greeting(message: str) -> bool:
+    """Recognize short greetings that should never wait for an LLM round trip."""
+    if not isinstance(message, str):
+        return False
+    normalized = re.sub(r"[!؟?.,،؛;\\s]+", " ", message.casefold()).strip()
+    return normalized in _SIMPLE_GREETING_MESSAGES
+
+
+def _greeting_reply(lang: str) -> str:
+    return {
+        "fa": "سلام! 🌷 خوش اومدید. چطور می‌تونم کمکتون کنم؟",
+        "en": "Hello! 🌷 Welcome. How can I help you today?",
+        "ar": "مرحباً! 🌷 أهلاً بك، كيف يمكنني مساعدتك؟",
+        "tr": "Merhaba! 🌷 Hoş geldiniz. Size nasıl yardımcı olabilirim?",
+        "az": "Salam! 🌷 Xoş gəlmisiniz. Sizə necə kömək edə bilərəm?",
+    }.get(lang, "Hello! 🌷 Welcome. How can I help you today?")
 
 # ---------- Initialize the single Gemini application service ----------
 _ai_service = GeminiAIService(api_key=GEMINI_API_KEY)
@@ -371,6 +394,12 @@ async def process_patient_message(
         )
         db.add(raw)
         db.flush()
+        # Persist the inbound message before any remote AI call. This keeps the
+        # Event foreign key durable and avoids holding a DB transaction open
+        # while Gemini is responding.
+        db.commit()
+
+        is_simple_greeting = _is_simple_greeting(raw_text)
 
         # Get conversation context
         conversation_history = await get_conversation_history(
@@ -391,11 +420,19 @@ async def process_patient_message(
 
         # Extract facts
         prompt_text = FACTS_PROMPT.replace("{context}", context_str).replace("{message}", raw_text)
-        try:
-            facts_json = await _router.generate(prompt_text, task="facts_extraction")
-        except Exception as e:
-            logger.error(f"Router facts extraction failed: {e}")
+        if is_simple_greeting:
+            # Greetings are deterministic and should not block the Telegram
+            # update queue with two unnecessary Gemini requests.
             facts_json = "{}"
+        else:
+            try:
+                facts_json = await asyncio.wait_for(
+                    _router.generate(prompt_text, task="facts_extraction"),
+                    timeout=15,
+                )
+            except Exception as e:
+                logger.error("Router facts extraction failed: %s", e)
+                facts_json = "{}"
         facts_json = re.sub(r"```json\n?|```", "", facts_json.strip())
         try:
             facts = json.loads(facts_json)
@@ -532,14 +569,17 @@ async def process_patient_message(
                 # which must collect and validate a real future date.
 
         # Generate reply
-        answer = await generate_reply(
-            clinic_id,
-            facts.get("extracted_question") or raw_text,
-            patient_id,
-            lang,
-            conversation_history,
-            db  # pass db for knowledge saving
-        )
+        if is_simple_greeting:
+            answer = _greeting_reply(lang)
+        else:
+            answer = await generate_reply(
+                clinic_id,
+                facts.get("extracted_question") or raw_text,
+                patient_id,
+                lang,
+                conversation_history,
+                db  # pass db for knowledge saving
+            )
 
         # Update outcome pattern
         ans_hash = hashlib.sha256(answer.encode()).hexdigest()
