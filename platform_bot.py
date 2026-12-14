@@ -18,7 +18,7 @@ CLINIC_NAME, CLINIC_SLUG, CLINIC_OWNER, PURGE_CLINIC_CONFIRM = range(70, 74)
 
 def _clinic_list_markup(clinics):
     rows = [
-        [InlineKeyboardButton(f"{item['name']} · {item['status']} · ربات: {item['bot_status']}", callback_data=f"platform_clinic:{item['clinic_id']}")]
+        [InlineKeyboardButton(f"📊 مشاهده جزئیات: {item['name']}", callback_data=f"platform_clinic:{item['clinic_id']}")]
         for item in clinics
     ]
     rows.append([InlineKeyboardButton("➕ افزودن کلینیک", callback_data="platform_add_clinic")])
@@ -38,7 +38,7 @@ async def show_platform_clinics(update: Update, actor_id: int):
     finally:
         db.close()
 
-    message = "🏥 مدیریت مرکزی کلینیک‌ها\n\n" + f"تعداد کلینیک‌های ثبت‌شده: {len(clinics)}\n" + "برای مشاهده وضعیت و آمار هر کلینیک، آن را انتخاب کن."
+    message = "🏥 مدیریت مرکزی کلینیک‌ها\n\n" + f"تعداد کلینیک‌های ثبت‌شده: {len(clinics)}\n" + "برای باز کردن صفحه جزئیات و مدیریت هر کلینیک، گزینه «مشاهده جزئیات» را بزن."
     markup = _clinic_list_markup(clinics)
     if update.callback_query:
         await update.callback_query.edit_message_text(message, reply_markup=markup)
