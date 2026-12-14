@@ -1,4 +1,5 @@
 """Tenant webhook receipt worker tests."""
+import asyncio
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 
@@ -29,6 +30,7 @@ def worker_db(monkeypatch):
     ))
     session.commit()
     monkeypatch.setattr(worker, "SessionLocal", lambda: session)
+    monkeypatch.setattr(worker, "_RECEIPT_PROCESSING_LOCK", asyncio.Lock())
     monkeypatch.setattr(worker, "get_user_role", lambda user_id: "patient")
     monkeypatch.setattr(worker, "get_user_clinic_id", lambda user_id: None)
     monkeypatch.setattr(worker, "get_user_language", lambda user_id: "fa")
@@ -182,3 +184,53 @@ def test_owner_menu_contains_clinic_management_options():
     labels = worker._staff_menu_labels("owner", "fa")
     assert len(labels) == 6
     assert all(labels)
+
+
+@pytest.mark.asyncio
+async def test_concurrent_receipts_are_serialized_for_thread_scoped_sessions(worker_db, monkeypatch):
+    worker_db.add(TelegramUpdateReceipt(
+        id=102, clinic_bot_id=11, clinic_id=1, update_id=9002,
+        payload={"update_id": 9002, "message": {"text": "سلام دوم"}},
+        status="pending", attempts=0, received_at=datetime.utcnow(),
+    ))
+    worker_db.commit()
+
+    class FakeBot:
+        def __init__(self, token):
+            pass
+        async def initialize(self):
+            pass
+        async def shutdown(self):
+            pass
+
+    user = SimpleNamespace(id=777, is_bot=False, username="patient", full_name="Patient")
+    message = SimpleNamespace(text="سلام", chat=SimpleNamespace(type="private"))
+    update = SimpleNamespace(message=message, effective_user=user)
+    monkeypatch.setattr(worker, "Bot", FakeBot)
+    monkeypatch.setattr(worker.Update, "de_json", staticmethod(lambda payload, bot: update))
+
+    entered = asyncio.Event()
+    release = asyncio.Event()
+    active = 0
+    max_active = 0
+
+    async def fake_process(*args, **kwargs):
+        nonlocal active, max_active
+        active += 1
+        max_active = max(max_active, active)
+        if not entered.is_set():
+            entered.set()
+            await release.wait()
+        active -= 1
+
+    monkeypatch.setattr(worker, "process_patient_message", fake_process)
+    first = asyncio.create_task(worker.process_receipt(101))
+    await entered.wait()
+    second = asyncio.create_task(worker.process_receipt(102))
+    await asyncio.sleep(0)
+    assert max_active == 1
+    release.set()
+    results = await asyncio.gather(first, second)
+
+    assert results == ["processed", "processed"]
+    assert max_active == 1
