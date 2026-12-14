@@ -116,8 +116,11 @@ async def test_worker_reclaims_expired_processing_lease(worker_db, monkeypatch):
             pass
 
     user = SimpleNamespace(id=777, is_bot=False)
-    message = SimpleNamespace(text="/start", chat=SimpleNamespace(type="private"))
-    update = SimpleNamespace(message=message, effective_user=user)
+    async def fake_reply_text(*args, **kwargs):
+        return None
+
+    message = SimpleNamespace(text="/start", chat=SimpleNamespace(type="private"), reply_text=fake_reply_text)
+    update = SimpleNamespace(message=message, effective_user=user, effective_message=message)
     monkeypatch.setattr(worker, "Bot", FakeBot)
     monkeypatch.setattr(worker.Update, "de_json", staticmethod(lambda payload, bot: update))
 
