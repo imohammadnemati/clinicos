@@ -5,7 +5,7 @@ from sqlalchemy.orm import sessionmaker
 
 from models import Base, Clinic, PlatformUser, ClinicMembership
 from platform_admin import authorize_clinic_bot_management, PlatformAuthorizationError
-from bot import _is_active_platform_owner
+from bot import _is_active_platform_owner, get_main_keyboard, PLATFORM_CLINICS_BUTTON
 
 
 @pytest.fixture
@@ -68,3 +68,13 @@ def test_inactive_platform_owner_is_not_recognized(db):
     owner.status = "disabled"
     db.commit()
     assert _is_active_platform_owner(db, 1001) is False
+
+
+def test_platform_owner_menu_preserves_owner_options_and_adds_platform_management():
+    keyboard = get_main_keyboard("owner", "fa", platform_owner=True)
+    labels = {button for row in keyboard.keyboard for button in row}
+    assert PLATFORM_CLINICS_BUTTON in labels
+    assert "📊 داشبورد" in labels or any("داشبورد" in button for button in labels)
+    assert any("کارمندان" in button or "پرسنل" in button for button in labels)
+    assert any("تغییر زبان" in button for button in labels)
+    assert any("تحلیل چهره" in button for button in labels)
