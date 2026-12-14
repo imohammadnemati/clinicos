@@ -20,6 +20,9 @@ from i18n import get_text
 logger = logging.getLogger(__name__)
 LEASE_TIMEOUT = timedelta(minutes=5)
 MAX_BATCH_SIZE = 20
+# SessionLocal is thread-scoped; webhook callbacks run as concurrent asyncio tasks
+# on one event-loop thread. Serialize receipt processing until sessions are task-scoped.
+_RECEIPT_PROCESSING_LOCK = asyncio.Lock()
 
 
 def _staff_menu_labels(role, lang):
@@ -105,7 +108,7 @@ def _mark_receipt(receipt_id, status, error_code=None):
         db.close()
 
 
-async def process_receipt(receipt_id):
+async def _process_receipt_serial(receipt_id):
     """Claim and process one receipt; failures are explicit and require review."""
     db = SessionLocal()
     try:
@@ -257,6 +260,12 @@ async def process_receipt(receipt_id):
             await bot.shutdown()
         except Exception:
             pass
+
+
+async def process_receipt(receipt_id):
+    """Serialize tenant updates so thread-scoped SQLAlchemy sessions cannot be shared by concurrent tasks."""
+    async with _RECEIPT_PROCESSING_LOCK:
+        return await _process_receipt_serial(receipt_id)
 
 
 async def process_pending_receipts(limit=MAX_BATCH_SIZE):
