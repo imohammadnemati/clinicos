@@ -28,11 +28,16 @@ def _required_secret():
 
 def _startup_checks():
     from config import BOT_TOKEN, OWNER_TELEGRAM_ID
+    from telegram_test_harness import parse_allowed_user_ids
 
+    if os.getenv("CLINICOS_ENVIRONMENT", "").lower() != "staging":
+        raise RuntimeError("The Telegram testing bridge can run only when CLINICOS_ENVIRONMENT=staging")
     if not BOT_TOKEN:
         raise RuntimeError("BOT_TOKEN is required")
     if OWNER_TELEGRAM_ID <= 0:
         raise RuntimeError("OWNER_TELEGRAM_ID must be configured")
+    if not parse_allowed_user_ids():
+        raise RuntimeError("At least one allowlisted Telegram test user is required")
     if os.getenv("TELEGRAM_BRIDGE_READ_ONLY", "").lower() != "true":
         raise RuntimeError("TELEGRAM_BRIDGE_READ_ONLY=true is required; the bridge fails closed")
     _required_secret()
