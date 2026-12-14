@@ -75,7 +75,7 @@ def _is_simple_greeting(message: str) -> bool:
     """Recognize short greetings that should never wait for an LLM round trip."""
     if not isinstance(message, str):
         return False
-    normalized = re.sub(r"[!؟?.,،؛;\\s]+", " ", message.casefold()).strip()
+    normalized = re.sub(r"[!؟?.,،؛;\s]+", " ", message.casefold()).strip()
     return normalized in _SIMPLE_GREETING_MESSAGES
 
 
