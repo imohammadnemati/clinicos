@@ -1,3 +1,4 @@
+import asyncio
 import pytest
 from llm.ai_service import GeminiAIService
 
@@ -29,4 +30,16 @@ async def test_ai_service_does_not_fallback_after_provider_failure():
         async def generate(self,prompt,**kwargs): raise RuntimeError("Gemini unavailable")
     service=GeminiAIService(provider=BrokenProvider())
     with pytest.raises(RuntimeError,match="Gemini unavailable"):
+        await service.generate("hello")
+
+
+@pytest.mark.asyncio
+async def test_ai_service_times_out_slow_gemini_requests():
+    class SlowProvider:
+        async def generate(self, prompt, **kwargs):
+            await asyncio.sleep(0.1)
+            return "too late"
+
+    service = GeminiAIService(provider=SlowProvider(), request_timeout_seconds=0.01)
+    with pytest.raises(asyncio.TimeoutError):
         await service.generate("hello")
